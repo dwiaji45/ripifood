@@ -12,6 +12,8 @@ import {
   type CheckoutItem,
   type FulfillmentMode,
   type MenuProduct,
+  type ProductCategory,
+  type ProductType,
   type StoreSettings,
 } from "../../lib/whatsapp-checkout";
 
@@ -49,6 +51,22 @@ const INITIAL_ORDERS: OrderRecord[] = [
   },
 ];
 
+function inferProductType(item: Partial<MenuProduct>): ProductType {
+  if (item.type === "Minuman" || item.type === "Makanan") return item.type;
+  const text = `${item.name || ""} ${item.description || ""}`.toLowerCase();
+  if (
+    text.includes("teler") ||
+    text.includes("avocado") ||
+    text.includes("alpucok") ||
+    text.includes("ubi") ||
+    text.includes("jadoel") ||
+    text.includes("es ")
+  ) {
+    return "Minuman";
+  }
+  return "Makanan";
+}
+
 export default function AdminPage() {
   const [pin, setPin] = useState("");
   const [unlocked, setUnlocked] = useState(false);
@@ -69,12 +87,16 @@ export default function AdminPage() {
   // Form Menu
   const [editingId, setEditingId] = useState<string | null>(null);
   const [menuName, setMenuName] = useState("");
-  const [menuCategory, setMenuCategory] = useState<MenuProduct["category"]>("Best Seller");
+  const [menuType, setMenuType] = useState<ProductType>("Minuman");
+  const [menuCategory, setMenuCategory] = useState<ProductCategory>("Best Seller");
   const [menuPrice, setMenuPrice] = useState("18000");
   const [menuDesc, setMenuDesc] = useState("");
   const [menuImage, setMenuImage] = useState("");
   const [menuVariants, setMenuVariants] = useState("Cup Regular, Cup Jumbo");
   const [menuAvailable, setMenuAvailable] = useState(true);
+
+  // Filter daftar menu di admin
+  const [adminTypeFilter, setAdminTypeFilter] = useState<"Semua" | ProductType>("Semua");
 
   // Form Pesanan
   const [orderCustomer, setOrderCustomer] = useState("");
@@ -92,7 +114,7 @@ export default function AdminPage() {
       if (m) {
         const parsed = JSON.parse(m) as MenuProduct[];
         if (Array.isArray(parsed) && parsed.length > 0) {
-          setMenu(parsed);
+          setMenu(parsed.map((item) => ({ ...item, type: inferProductType(item) })));
         }
       }
       const o = localStorage.getItem(ORDERS_STORAGE_KEY);
@@ -113,17 +135,21 @@ export default function AdminPage() {
         const oJson = await oRes.json();
 
         if (pJson.source === "supabase" && Array.isArray(pJson.data) && pJson.data.length > 0) {
-          const mapped: MenuProduct[] = pJson.data.map((r: Record<string, unknown>) => ({
-            id: String(r.id),
-            name: String(r.name),
-            category: (r.category as MenuProduct["category"]) || "Best Seller",
-            description: String(r.description || ""),
-            priceIdr: Number(r.price_idr || 0),
-            imageUrl: String(r.image_url || DEFAULT_MENU[0].imageUrl),
-            variants: Array.isArray(r.variants) ? (r.variants as string[]) : ["Cup Regular"],
-            addons: Array.isArray(r.addons) ? (r.addons as MenuProduct["addons"]) : [],
-            available: Boolean(r.available ?? true),
-          }));
+          const mapped: MenuProduct[] = pJson.data.map((r: Record<string, unknown>) => {
+            const base: MenuProduct = {
+              id: String(r.id),
+              name: String(r.name),
+              type: (r.type as ProductType) || "Minuman",
+              category: (r.category as ProductCategory) || "Best Seller",
+              description: String(r.description || ""),
+              priceIdr: Number(r.price_idr || 0),
+              imageUrl: String(r.image_url || DEFAULT_MENU[0].imageUrl),
+              variants: Array.isArray(r.variants) ? (r.variants as string[]) : ["Cup Regular"],
+              addons: Array.isArray(r.addons) ? (r.addons as MenuProduct["addons"]) : [],
+              available: Boolean(r.available ?? true),
+            };
+            return { ...base, type: inferProductType(base) };
+          });
           setMenu(mapped);
           localStorage.setItem(MENU_STORAGE_KEY, JSON.stringify(mapped));
         }
@@ -165,6 +191,11 @@ export default function AdminPage() {
     [settings.hoursLabel, settings.openHourWib, settings.closeHourWib]
   );
 
+  const filteredAdminMenu = useMemo(() => {
+    if (adminTypeFilter === "Semua") return menu;
+    return menu.filter((item) => inferProductType(item) === adminTypeFilter);
+  }, [menu, adminTypeFilter]);
+
   const productAnalytics = useMemo(() => {
     const totalRevenue = orders.reduce((s, o) => s + o.totalIdr, 0) || 1;
     return menu.map((prod) => {
@@ -186,6 +217,7 @@ export default function AdminPage() {
       return {
         id: prod.id,
         name: prod.name,
+        type: inferProductType(prod),
         category: prod.category,
         available: prod.available,
         priceIdr: prod.priceIdr,
@@ -232,9 +264,13 @@ export default function AdminPage() {
   async function importPosterCatalog() {
     setImportingCatalog(true);
     try {
-      persistMenuLocal(RIPI_POSTER_CATALOG);
+      const normalized = RIPI_POSTER_CATALOG.map((item) => ({
+        ...item,
+        type: inferProductType(item),
+      }));
+      persistMenuLocal(normalized);
       await Promise.all(
-        RIPI_POSTER_CATALOG.map((item) =>
+        normalized.map((item) =>
           fetch("/api/products", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -242,7 +278,7 @@ export default function AdminPage() {
           }).catch(() => null)
         )
       );
-      notify(`Berhasil import ${RIPI_POSTER_CATALOG.length} menu poster`);
+      notify(`Berhasil import ${normalized.length} menu poster`);
     } finally {
       setImportingCatalog(false);
     }
@@ -292,6 +328,7 @@ export default function AdminPage() {
   function resetMenuForm() {
     setEditingId(null);
     setMenuName("");
+    setMenuType("Minuman");
     setMenuCategory("Best Seller");
     setMenuPrice("18000");
     setMenuDesc("");
@@ -303,6 +340,7 @@ export default function AdminPage() {
   function startEditMenu(item: MenuProduct) {
     setEditingId(item.id);
     setMenuName(item.name);
+    setMenuType(inferProductType(item));
     setMenuCategory(item.category);
     setMenuPrice(String(item.priceIdr));
     setMenuDesc(item.description);
@@ -321,11 +359,13 @@ export default function AdminPage() {
       .map((v) => v.trim())
       .filter(Boolean);
 
+    const existing = menu.find((r) => r.id === editingId);
     const target: MenuProduct = editingId
       ? {
-          ...(menu.find((r) => r.id === editingId) || DEFAULT_MENU[0]),
+          ...(existing || DEFAULT_MENU[0]),
           id: editingId,
           name: menuName.trim(),
+          type: menuType,
           category: menuCategory,
           priceIdr,
           description: menuDesc.trim() || "Menu segar Es Teler Creamy Ripi.",
@@ -336,12 +376,13 @@ export default function AdminPage() {
       : {
           id: `menu-${Date.now()}`,
           name: menuName.trim(),
+          type: menuType,
           category: menuCategory,
           priceIdr,
           description: menuDesc.trim() || "Menu segar Es Teler Creamy Ripi.",
           imageUrl: menuImage.trim() || DEFAULT_MENU[0].imageUrl,
           variants: variants.length ? variants : ["Cup Regular"],
-          addons: [{ name: "Extra Keju", priceIdr: 4000 }],
+          addons: menuType === "Minuman" ? [{ name: "Extra Keju", priceIdr: 4000 }] : [],
           available: menuAvailable,
         };
 
@@ -351,7 +392,7 @@ export default function AdminPage() {
 
     persistMenuLocal(next);
     resetMenuForm();
-    notify("Menu tersimpan");
+    notify(editingId ? "Menu diperbarui" : "Menu ditambahkan");
 
     try {
       await fetch("/api/products", {
@@ -471,6 +512,7 @@ export default function AdminPage() {
       XLSX.utils.json_to_sheet(
         productAnalytics.map((p) => ({
           Produk: p.name,
+          Tipe: p.type,
           Kategori: p.category,
           Harga_IDR: p.priceIdr,
           Terjual_Estimasi: p.qtySold,
@@ -661,7 +703,7 @@ export default function AdminPage() {
                   <div>
                     <h2 className="font-bold text-sm">Katalog Poster RiPi Food</h2>
                     <p className="text-xs text-[#584140]">
-                      Import sekaligus {RIPI_POSTER_CATALOG.length} menu (Teler Creamy, Dimsum, Crispy Bites, Gabin, Cilok) ke toko & Supabase.
+                      Import sekaligus {RIPI_POSTER_CATALOG.length} menu (Minuman & Makanan) ke toko & Supabase.
                     </p>
                   </div>
                   <button
@@ -694,9 +736,17 @@ export default function AdminPage() {
                     />
                     <div className="grid grid-cols-2 gap-2">
                       <select
+                        value={menuType}
+                        onChange={(e) => setMenuType(e.target.value as ProductType)}
+                        className="rounded-xl border border-[#E4DCD0] px-3 py-2 text-sm bg-white"
+                      >
+                        <option value="Minuman">Minuman</option>
+                        <option value="Makanan">Makanan</option>
+                      </select>
+                      <select
                         value={menuCategory}
                         onChange={(e) =>
-                          setMenuCategory(e.target.value as MenuProduct["category"])
+                          setMenuCategory(e.target.value as ProductCategory)
                         }
                         className="rounded-xl border border-[#E4DCD0] px-3 py-2 text-sm bg-white"
                       >
@@ -704,15 +754,15 @@ export default function AdminPage() {
                         <option value="Signature">Signature</option>
                         <option value="Bundle">Bundle</option>
                       </select>
-                      <input
-                        type="number"
-                        min={0}
-                        placeholder="Harga (IDR)"
-                        value={menuPrice}
-                        onChange={(e) => setMenuPrice(e.target.value)}
-                        className="rounded-xl border border-[#E4DCD0] px-3 py-2 text-sm"
-                      />
                     </div>
+                    <input
+                      type="number"
+                      min={0}
+                      placeholder="Harga (IDR)"
+                      value={menuPrice}
+                      onChange={(e) => setMenuPrice(e.target.value)}
+                      className="w-full rounded-xl border border-[#E4DCD0] px-3 py-2 text-sm"
+                    />
 
                     <div className="flex items-center gap-2">
                       <input
@@ -784,7 +834,29 @@ export default function AdminPage() {
                   </form>
 
                   <div className="lg:col-span-2 space-y-3">
-                    {menu.map((item) => (
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex gap-1.5">
+                        {(["Semua", "Minuman", "Makanan"] as const).map((t) => (
+                          <button
+                            key={t}
+                            type="button"
+                            onClick={() => setAdminTypeFilter(t)}
+                            className={`px-3.5 py-1.5 rounded-full text-xs font-semibold border ${
+                              adminTypeFilter === t
+                                ? "bg-[#2A1C1D] text-white border-[#2A1C1D]"
+                                : "bg-white border-[#E4DCD0]"
+                            }`}
+                          >
+                            {t}
+                          </button>
+                        ))}
+                      </div>
+                      <span className="text-xs text-[#584140]">
+                        {filteredAdminMenu.length} item
+                      </span>
+                    </div>
+
+                    {filteredAdminMenu.map((item) => (
                       <div
                         key={item.id}
                         className="bg-white border border-[#E4DCD0] rounded-2xl p-3 flex items-center justify-between gap-3"
@@ -798,7 +870,8 @@ export default function AdminPage() {
                           <div className="min-w-0">
                             <p className="font-bold text-sm truncate">{item.name}</p>
                             <p className="text-xs text-[#584140]">
-                              {item.category} • {formatIdr(item.priceIdr)} •{" "}
+                              {inferProductType(item)} • {item.category} •{" "}
+                              {formatIdr(item.priceIdr)} •{" "}
                               {item.available ? "Aktif" : "Habis"}
                             </p>
                           </div>
@@ -866,7 +939,7 @@ export default function AdminPage() {
                         </div>
                         <div className="flex flex-wrap justify-between text-xs text-[#584140]">
                           <span>
-                            {p.category} • {formatIdr(p.priceIdr)}
+                            {p.type} • {p.category} • {formatIdr(p.priceIdr)}
                           </span>
                           <span>
                             Est. {p.qtySold} cup • {formatIdr(p.revenueIdr)}
