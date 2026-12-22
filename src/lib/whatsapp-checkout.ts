@@ -17,6 +17,17 @@ export interface MenuProduct {
   available: boolean;
 }
 
+export interface StoreSettings {
+  brandName: string;
+  logoUrl: string;
+  whatsappRaw: string;
+  hoursLabel: string;
+  openHourWib: number;
+  closeHourWib: number;
+  packagingFeeIdr: number;
+  deliveryFeeIdr: number;
+}
+
 export interface CheckoutItem {
   productId?: string;
   name: string;
@@ -36,19 +47,42 @@ export interface CheckoutPayload {
   deliveryFeeIdr: number;
   notes?: string;
   now?: Date;
+  settings?: Partial<StoreSettings>;
 }
 
 export const RIPI_CONFIG = {
   brandName: "Es Teler Creamy Ripi",
+  logoUrl: "",
   whatsappRaw: "083874105477",
   whatsappWaMe: "6283874105477",
   hoursLabel: "Setiap hari 10.00 - 17.00 WIB",
   openHourWib: 10,
   closeHourWib: 17,
+  packagingFeeIdr: 2000,
+  deliveryFeeIdr: 10000,
   timeZone: "Asia/Jakarta",
   maxQtyPerItem: 50,
   maxNotesLength: 240,
 };
+
+export const DEFAULT_SETTINGS: StoreSettings = {
+  brandName: RIPI_CONFIG.brandName,
+  logoUrl: "",
+  whatsappRaw: RIPI_CONFIG.whatsappRaw,
+  hoursLabel: RIPI_CONFIG.hoursLabel,
+  openHourWib: RIPI_CONFIG.openHourWib,
+  closeHourWib: RIPI_CONFIG.closeHourWib,
+  packagingFeeIdr: RIPI_CONFIG.packagingFeeIdr,
+  deliveryFeeIdr: RIPI_CONFIG.deliveryFeeIdr,
+};
+
+export function normalizeWaMe(raw: string): string {
+  const digits = (raw || "").replace(/\D/g, "");
+  if (!digits) return RIPI_CONFIG.whatsappWaMe;
+  if (digits.startsWith("0")) return `62${digits.slice(1)}`;
+  if (digits.startsWith("62")) return digits;
+  return `62${digits}`;
+}
 
 function makeSvgDataUri(title: string, badge: string, bgStart: string, bgEnd: string): string {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="800" height="500" viewBox="0 0 800 500">
@@ -115,7 +149,12 @@ export function formatIdr(amount: number): string {
   return "Rp " + Math.max(0, Math.round(amount)).toLocaleString("id-ID");
 }
 
-export function getKitchenStatusWib(now: Date = new Date()): {
+export function getKitchenStatusWib(
+  now: Date = new Date(),
+  hoursLabel: string = RIPI_CONFIG.hoursLabel,
+  openHourWib: number = RIPI_CONFIG.openHourWib,
+  closeHourWib: number = RIPI_CONFIG.closeHourWib
+): {
   isOpen: boolean;
   localTimeLabel: string;
   note: string;
@@ -137,13 +176,13 @@ export function getKitchenStatusWib(now: Date = new Date()): {
     }).format(now)
   );
 
-  const isOpen = hour >= RIPI_CONFIG.openHourWib && hour < RIPI_CONFIG.closeHourWib;
+  const isOpen = hour >= openHourWib && hour < closeHourWib;
   return {
     isOpen,
     localTimeLabel,
     note: isOpen
-      ? `Dapur buka (${RIPI_CONFIG.hoursLabel})`
-      : `Di luar jam buka (${RIPI_CONFIG.hoursLabel}) - otomatis Pre-Order`,
+      ? `Dapur buka (${hoursLabel})`
+      : `Di luar jam buka (${hoursLabel}) - otomatis Pre-Order`,
   };
 }
 
@@ -163,7 +202,13 @@ export function buildRipiWhatsAppCheckout(payload: CheckoutPayload): {
   subtotalIdr: number;
   totalIdr: number;
 } {
-  const kitchen = getKitchenStatusWib(payload.now);
+  const brandName = payload.settings?.brandName || RIPI_CONFIG.brandName;
+  const hoursLabel = payload.settings?.hoursLabel || RIPI_CONFIG.hoursLabel;
+  const openHour = payload.settings?.openHourWib ?? RIPI_CONFIG.openHourWib;
+  const closeHour = payload.settings?.closeHourWib ?? RIPI_CONFIG.closeHourWib;
+  const waMe = normalizeWaMe(payload.settings?.whatsappRaw || RIPI_CONFIG.whatsappRaw);
+
+  const kitchen = getKitchenStatusWib(payload.now, hoursLabel, openHour, closeHour);
   const effectiveMode: FulfillmentMode =
     !kitchen.isOpen && payload.fulfillmentMode !== "Pre-Order"
       ? "Pre-Order"
@@ -204,7 +249,7 @@ export function buildRipiWhatsAppCheckout(payload: CheckoutPayload): {
     .join("\n");
 
   const lines = [
-    `Halo *${RIPI_CONFIG.brandName}*, saya mau pesan:`,
+    `Halo *${brandName}*, saya mau pesan:`,
     `Kode Order: *${sanitizeText(payload.orderCode, 24)}*`,
     `Nama: ${customerName}`,
     customerPhone ? `No. HP: ${customerPhone}` : null,
@@ -222,7 +267,7 @@ export function buildRipiWhatsAppCheckout(payload: CheckoutPayload): {
   ].filter((line): line is string => line !== null);
 
   const message = lines.join("\n");
-  const url = `https://wa.me/${RIPI_CONFIG.whatsappWaMe}?text=${encodeURIComponent(message)}`;
+  const url = `https://wa.me/${waMe}?text=${encodeURIComponent(message)}`;
 
   return { url, message, effectiveMode, subtotalIdr, totalIdr };
 }
