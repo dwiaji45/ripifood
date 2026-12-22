@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import * as XLSX from "xlsx";
+import { RIPI_POSTER_CATALOG } from "../../lib/ripi-catalog";
 import {
   DEFAULT_MENU,
   DEFAULT_SETTINGS,
@@ -34,15 +35,15 @@ const INITIAL_ORDERS: OrderRecord[] = [
     id: "RIPI-1001",
     customerName: "Sari",
     mode: "Pickup",
-    items: [{ name: "Es Teler Creamy Original", unitPriceIdr: 18000, qty: 1 }],
-    totalIdr: 24000,
+    items: [{ name: "Teler Creamy Reguler", unitPriceIdr: 12000, qty: 1 }],
+    totalIdr: 14000,
     status: "Baru",
   },
   {
     id: "RIPI-1002",
     customerName: "Bima",
     mode: "Pre-Order",
-    items: [{ name: "Es Teler Creamy Durian", unitPriceIdr: 25000, qty: 2 }],
+    items: [{ name: "Teler Creamy Jumbo", unitPriceIdr: 25000, qty: 2 }],
     totalIdr: 52000,
     status: "Diproses",
   },
@@ -52,9 +53,10 @@ export default function AdminPage() {
   const [pin, setPin] = useState("");
   const [unlocked, setUnlocked] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
-  const [tab, setTab] = useState<"analytics" | "menu" | "orders" | "settings">("analytics");
+  const [tab, setTab] = useState<"analytics" | "menu" | "orders" | "settings">("menu");
   const [syncStatus, setSyncStatus] = useState("Memuat...");
   const [uploading, setUploading] = useState(false);
+  const [importingCatalog, setImportingCatalog] = useState(false);
   const [toast, setToast] = useState("");
 
   const menuFileRef = useRef<HTMLInputElement | null>(null);
@@ -81,13 +83,18 @@ export default function AdminPage() {
 
   function notify(msg: string) {
     setToast(msg);
-    setTimeout(() => setToast(""), 2800);
+    setTimeout(() => setToast(""), 3000);
   }
 
   useEffect(() => {
     try {
       const m = localStorage.getItem(MENU_STORAGE_KEY);
-      if (m) setMenu(JSON.parse(m));
+      if (m) {
+        const parsed = JSON.parse(m) as MenuProduct[];
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setMenu(parsed);
+        }
+      }
       const o = localStorage.getItem(ORDERS_STORAGE_KEY);
       if (o) setOrders(JSON.parse(o));
       const s = localStorage.getItem(SETTINGS_STORAGE_KEY);
@@ -204,6 +211,43 @@ export default function AdminPage() {
     });
   }, [orders]);
 
+  function persistMenuLocal(next: MenuProduct[]) {
+    setMenu(next);
+    try {
+      localStorage.setItem(MENU_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+  }
+
+  function persistOrdersLocal(next: OrderRecord[]) {
+    setOrders(next);
+    try {
+      localStorage.setItem(ORDERS_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+  }
+
+  async function importPosterCatalog() {
+    setImportingCatalog(true);
+    try {
+      persistMenuLocal(RIPI_POSTER_CATALOG);
+      await Promise.all(
+        RIPI_POSTER_CATALOG.map((item) =>
+          fetch("/api/products", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(item),
+          }).catch(() => null)
+        )
+      );
+      notify(`Berhasil import ${RIPI_POSTER_CATALOG.length} menu poster`);
+    } finally {
+      setImportingCatalog(false);
+    }
+  }
+
   async function uploadAsset(file: File, folder: "menu" | "logo", onDone: (url: string) => void) {
     setUploading(true);
     try {
@@ -222,24 +266,6 @@ export default function AdminPage() {
       }
     } finally {
       setUploading(false);
-    }
-  }
-
-  function persistMenuLocal(next: MenuProduct[]) {
-    setMenu(next);
-    try {
-      localStorage.setItem(MENU_STORAGE_KEY, JSON.stringify(next));
-    } catch {
-      // ignore
-    }
-  }
-
-  function persistOrdersLocal(next: OrderRecord[]) {
-    setOrders(next);
-    try {
-      localStorage.setItem(ORDERS_STORAGE_KEY, JSON.stringify(next));
-    } catch {
-      // ignore
     }
   }
 
@@ -356,7 +382,7 @@ export default function AdminPage() {
       id: `RIPI-${Date.now().toString().slice(-4)}`,
       customerName: orderCustomer.trim(),
       mode: orderMode,
-      items: [{ name: menu[0]?.name || "Es Teler Creamy Original", unitPriceIdr: totalIdr, qty: 1 }],
+      items: [{ name: menu[0]?.name || "Teler Creamy Reguler", unitPriceIdr: totalIdr, qty: 1 }],
       totalIdr,
       status: "Baru",
     };
@@ -583,8 +609,8 @@ export default function AdminPage() {
               <div className="flex flex-wrap gap-2">
                 {(
                   [
-                    ["analytics", "Grafik & Analisis"],
                     ["menu", "Menu"],
+                    ["analytics", "Grafik & Analisis"],
                     ["orders", "Pesanan"],
                     ["settings", "Pengaturan"],
                   ] as const
@@ -629,6 +655,177 @@ export default function AdminPage() {
               </div>
             </div>
 
+            {tab === "menu" && (
+              <div className="space-y-4">
+                <div className="bg-white border border-[#E4DCD0] rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="font-bold text-sm">Katalog Poster RiPi Food</h2>
+                    <p className="text-xs text-[#584140]">
+                      Import sekaligus {RIPI_POSTER_CATALOG.length} menu (Teler Creamy, Dimsum, Crispy Bites, Gabin, Cilok) ke toko & Supabase.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={importingCatalog}
+                    onClick={importPosterCatalog}
+                    className="px-4 py-2.5 rounded-full bg-[#8B1E24] text-white text-xs font-semibold disabled:opacity-50"
+                  >
+                    {importingCatalog
+                      ? "Mengimport..."
+                      : `Import Katalog Poster (${RIPI_POSTER_CATALOG.length})`}
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+                  <form
+                    onSubmit={handleSaveMenu}
+                    className="bg-white border border-[#E4DCD0] rounded-2xl p-4 space-y-3 h-fit"
+                  >
+                    <h2 className="font-bold text-base">
+                      {editingId ? "Edit Menu" : "Tambah Menu Baru"}
+                    </h2>
+                    <input
+                      type="text"
+                      required
+                      placeholder="Nama menu"
+                      value={menuName}
+                      onChange={(e) => setMenuName(e.target.value)}
+                      className="w-full rounded-xl border border-[#E4DCD0] px-3 py-2 text-sm"
+                    />
+                    <div className="grid grid-cols-2 gap-2">
+                      <select
+                        value={menuCategory}
+                        onChange={(e) =>
+                          setMenuCategory(e.target.value as MenuProduct["category"])
+                        }
+                        className="rounded-xl border border-[#E4DCD0] px-3 py-2 text-sm bg-white"
+                      >
+                        <option value="Best Seller">Best Seller</option>
+                        <option value="Signature">Signature</option>
+                        <option value="Bundle">Bundle</option>
+                      </select>
+                      <input
+                        type="number"
+                        min={0}
+                        placeholder="Harga (IDR)"
+                        value={menuPrice}
+                        onChange={(e) => setMenuPrice(e.target.value)}
+                        className="rounded-xl border border-[#E4DCD0] px-3 py-2 text-sm"
+                      />
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <input
+                        ref={menuFileRef}
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          if (f) uploadAsset(f, "menu", (url) => setMenuImage(url));
+                        }}
+                      />
+                      <button
+                        type="button"
+                        disabled={uploading}
+                        onClick={() => menuFileRef.current?.click()}
+                        className="px-3.5 py-2 rounded-xl border border-[#E4DCD0] bg-[#FAF7F2] text-xs font-semibold"
+                      >
+                        {uploading ? "Mengunggah..." : "Upload Foto ke CDN"}
+                      </button>
+                      {menuImage && (
+                        <img
+                          src={menuImage}
+                          alt="Preview"
+                          className="w-10 h-10 rounded-lg object-cover border border-[#E4DCD0]"
+                        />
+                      )}
+                    </div>
+
+                    <input
+                      type="text"
+                      placeholder="Varian (pisah koma)"
+                      value={menuVariants}
+                      onChange={(e) => setMenuVariants(e.target.value)}
+                      className="w-full rounded-xl border border-[#E4DCD0] px-3 py-2 text-sm"
+                    />
+                    <textarea
+                      rows={2}
+                      placeholder="Deskripsi singkat"
+                      value={menuDesc}
+                      onChange={(e) => setMenuDesc(e.target.value)}
+                      className="w-full rounded-xl border border-[#E4DCD0] px-3 py-2 text-sm"
+                    />
+                    <label className="flex items-center gap-2 text-xs">
+                      <input
+                        type="checkbox"
+                        checked={menuAvailable}
+                        onChange={(e) => setMenuAvailable(e.target.checked)}
+                      />
+                      Tersedia di storefront
+                    </label>
+                    <div className="flex gap-2">
+                      <button
+                        type="submit"
+                        className="flex-1 py-2.5 rounded-full bg-[#8B1E24] text-white text-sm font-semibold"
+                      >
+                        {editingId ? "Simpan Perubahan" : "Tambah Menu"}
+                      </button>
+                      {editingId && (
+                        <button
+                          type="button"
+                          onClick={resetMenuForm}
+                          className="px-3 py-2 rounded-full border border-[#E4DCD0] text-xs"
+                        >
+                          Batal
+                        </button>
+                      )}
+                    </div>
+                  </form>
+
+                  <div className="lg:col-span-2 space-y-3">
+                    {menu.map((item) => (
+                      <div
+                        key={item.id}
+                        className="bg-white border border-[#E4DCD0] rounded-2xl p-3 flex items-center justify-between gap-3"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <img
+                            src={item.imageUrl}
+                            alt={item.name}
+                            className="w-16 h-16 rounded-xl object-cover shrink-0 bg-[#FAF7F2]"
+                          />
+                          <div className="min-w-0">
+                            <p className="font-bold text-sm truncate">{item.name}</p>
+                            <p className="text-xs text-[#584140]">
+                              {item.category} • {formatIdr(item.priceIdr)} •{" "}
+                              {item.available ? "Aktif" : "Habis"}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => startEditMenu(item)}
+                            className="px-3 py-1.5 rounded-full text-xs border border-[#E4DCD0]"
+                          >
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => deleteMenu(item.id)}
+                            className="px-3 py-1.5 rounded-full text-xs bg-[#8B1E24]/10 text-[#8B1E24] font-semibold"
+                          >
+                            Hapus
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+
             {tab === "analytics" && (
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
                 <section className="bg-white border border-[#E4DCD0] rounded-2xl p-5 space-y-4">
@@ -655,7 +852,7 @@ export default function AdminPage() {
 
                 <section className="bg-white border border-[#E4DCD0] rounded-2xl p-5 space-y-4">
                   <h2 className="font-bold text-base">Analisis Setiap Produk</h2>
-                  <div className="space-y-3">
+                  <div className="space-y-3 max-h-[480px] overflow-y-auto pr-1">
                     {productAnalytics.map((p) => (
                       <div
                         key={p.id}
@@ -685,156 +882,6 @@ export default function AdminPage() {
                     ))}
                   </div>
                 </section>
-              </div>
-            )}
-
-            {tab === "menu" && (
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-                <form
-                  onSubmit={handleSaveMenu}
-                  className="bg-white border border-[#E4DCD0] rounded-2xl p-4 space-y-3 h-fit"
-                >
-                  <h2 className="font-bold text-base">
-                    {editingId ? "Edit Menu" : "Tambah Menu Baru"}
-                  </h2>
-                  <input
-                    type="text"
-                    required
-                    placeholder="Nama menu"
-                    value={menuName}
-                    onChange={(e) => setMenuName(e.target.value)}
-                    className="w-full rounded-xl border border-[#E4DCD0] px-3 py-2 text-sm"
-                  />
-                  <div className="grid grid-cols-2 gap-2">
-                    <select
-                      value={menuCategory}
-                      onChange={(e) =>
-                        setMenuCategory(e.target.value as MenuProduct["category"])
-                      }
-                      className="rounded-xl border border-[#E4DCD0] px-3 py-2 text-sm bg-white"
-                    >
-                      <option value="Best Seller">Best Seller</option>
-                      <option value="Signature">Signature</option>
-                      <option value="Bundle">Bundle</option>
-                    </select>
-                    <input
-                      type="number"
-                      min={0}
-                      placeholder="Harga (IDR)"
-                      value={menuPrice}
-                      onChange={(e) => setMenuPrice(e.target.value)}
-                      className="rounded-xl border border-[#E4DCD0] px-3 py-2 text-sm"
-                    />
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <input
-                      ref={menuFileRef}
-                      type="file"
-                      accept="image/*"
-                      className="hidden"
-                      onChange={(e) => {
-                        const f = e.target.files?.[0];
-                        if (f) uploadAsset(f, "menu", (url) => setMenuImage(url));
-                      }}
-                    />
-                    <button
-                      type="button"
-                      disabled={uploading}
-                      onClick={() => menuFileRef.current?.click()}
-                      className="px-3.5 py-2 rounded-xl border border-[#E4DCD0] bg-[#FAF7F2] text-xs font-semibold"
-                    >
-                      {uploading ? "Mengunggah..." : "Upload Foto ke CDN"}
-                    </button>
-                    {menuImage && (
-                      <img
-                        src={menuImage}
-                        alt="Preview"
-                        className="w-10 h-10 rounded-lg object-cover border border-[#E4DCD0]"
-                      />
-                    )}
-                  </div>
-
-                  <input
-                    type="text"
-                    placeholder="Varian (pisah koma)"
-                    value={menuVariants}
-                    onChange={(e) => setMenuVariants(e.target.value)}
-                    className="w-full rounded-xl border border-[#E4DCD0] px-3 py-2 text-sm"
-                  />
-                  <textarea
-                    rows={2}
-                    placeholder="Deskripsi singkat"
-                    value={menuDesc}
-                    onChange={(e) => setMenuDesc(e.target.value)}
-                    className="w-full rounded-xl border border-[#E4DCD0] px-3 py-2 text-sm"
-                  />
-                  <label className="flex items-center gap-2 text-xs">
-                    <input
-                      type="checkbox"
-                      checked={menuAvailable}
-                      onChange={(e) => setMenuAvailable(e.target.checked)}
-                    />
-                    Tersedia di storefront
-                  </label>
-                  <div className="flex gap-2">
-                    <button
-                      type="submit"
-                      className="flex-1 py-2.5 rounded-full bg-[#8B1E24] text-white text-sm font-semibold"
-                    >
-                      {editingId ? "Simpan Perubahan" : "Tambah Menu"}
-                    </button>
-                    {editingId && (
-                      <button
-                        type="button"
-                        onClick={resetMenuForm}
-                        className="px-3 py-2 rounded-full border border-[#E4DCD0] text-xs"
-                      >
-                        Batal
-                      </button>
-                    )}
-                  </div>
-                </form>
-
-                <div className="lg:col-span-2 space-y-3">
-                  {menu.map((item) => (
-                    <div
-                      key={item.id}
-                      className="bg-white border border-[#E4DCD0] rounded-2xl p-3 flex items-center justify-between gap-3"
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <img
-                          src={item.imageUrl}
-                          alt={item.name}
-                          className="w-16 h-16 rounded-xl object-cover shrink-0 bg-[#FAF7F2]"
-                        />
-                        <div className="min-w-0">
-                          <p className="font-bold text-sm truncate">{item.name}</p>
-                          <p className="text-xs text-[#584140]">
-                            {item.category} • {formatIdr(item.priceIdr)} •{" "}
-                            {item.available ? "Aktif" : "Habis"}
-                          </p>
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => startEditMenu(item)}
-                          className="px-3 py-1.5 rounded-full text-xs border border-[#E4DCD0]"
-                        >
-                          Edit
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => deleteMenu(item.id)}
-                          className="px-3 py-1.5 rounded-full text-xs bg-[#8B1E24]/10 text-[#8B1E24] font-semibold"
-                        >
-                          Hapus
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
               </div>
             )}
 
