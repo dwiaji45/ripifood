@@ -1,13 +1,13 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import Link from "next/link";
 import {
   buildRipiWhatsAppCheckout,
   DEFAULT_MENU,
   DEFAULT_SETTINGS,
   formatIdr,
   getKitchenStatusWib,
+  normalizeWaMe,
   type CheckoutItem,
   type FulfillmentMode,
   type MenuProduct,
@@ -16,6 +16,7 @@ import {
 
 const MENU_STORAGE_KEY = "ripi_menu_v1";
 const SETTINGS_STORAGE_KEY = "ripi_settings_v1";
+const MAPS_URL = "https://maps.app.goo.gl/kpNyJjhpeqZUyPpn7?g_st=ac";
 
 function getVariantExtra(item: MenuProduct, variant: string): number {
   const v = variant.toLowerCase();
@@ -163,6 +164,8 @@ export default function StorefrontPage() {
     notes,
     settings,
   });
+
+  const waContactUrl = `https://wa.me/${normalizeWaMe(settings.whatsappRaw)}`;
 
   return (
     <div className="min-h-screen flex flex-col bg-[#FAF7F2] text-[#2A1C1D]">
@@ -473,14 +476,31 @@ export default function StorefrontPage() {
         </section>
       </main>
 
-      <footer className="border-t border-[#E4DCD0] bg-white/70">
-        <div className="max-w-6xl mx-auto px-4 py-4 flex flex-wrap items-center justify-between gap-2 text-xs text-[#584140]">
-          <span>
-            {settings.brandName} • {settings.hoursLabel}
-          </span>
-          <Link href="/admin" className="underline hover:text-[#8B1E24]">
-            Kelola Toko (Admin)
-          </Link>
+      <footer className="border-t border-[#E4DCD0] bg-white/80">
+        <div className="max-w-6xl mx-auto px-4 py-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs text-[#584140]">
+          <div className="space-y-1">
+            <p className="font-semibold text-[#2A1C1D]">{settings.brandName}</p>
+            <p>Jam buka: {settings.hoursLabel}</p>
+            <p>
+              WhatsApp:{" "}
+              <a
+                href={waContactUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="underline hover:text-[#8B1E24]"
+              >
+                {settings.whatsappRaw}
+              </a>
+            </p>
+          </div>
+          <a
+            href={MAPS_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center justify-center px-4 py-2 rounded-full border border-[#E4DCD0] bg-[#FAF7F2] text-[#2A1C1D] font-semibold hover:border-[#8B1E24] hover:text-[#8B1E24] transition"
+          >
+            Lokasi & Alamat (Google Maps)
+          </a>
         </div>
       </footer>
     </div>
