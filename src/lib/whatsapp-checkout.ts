@@ -1,4 +1,6 @@
 export type FulfillmentMode = "Pickup" | "Delivery" | "Pre-Order";
+export type ProductType = "Minuman" | "Makanan";
+export type ProductCategory = "Best Seller" | "Signature" | "Bundle";
 
 export interface MenuAddon {
   name: string;
@@ -8,7 +10,8 @@ export interface MenuAddon {
 export interface MenuProduct {
   id: string;
   name: string;
-  category: "Best Seller" | "Signature" | "Bundle";
+  type: ProductType;
+  category: ProductCategory;
   description: string;
   priceIdr: number;
   jumboPriceIdr?: number;
@@ -114,6 +117,7 @@ export const DEFAULT_MENU: MenuProduct[] = [
   {
     id: "es-teler-original",
     name: "Es Teler Creamy Original",
+    type: "Minuman",
     category: "Best Seller",
     description:
       "Alpukat mentega, nangka manis, kelapa muda, dan kuah susu creamy dingin.",
@@ -121,7 +125,7 @@ export const DEFAULT_MENU: MenuProduct[] = [
     jumboPriceIdr: 25000,
     imageUrl: makeSvgDataUri(
       "Es Teler Original",
-      "BEST SELLER",
+      "MINUMAN",
       "#8B1E24",
       "#5A1216"
     ),
@@ -133,42 +137,15 @@ export const DEFAULT_MENU: MenuProduct[] = [
     available: true,
   },
   {
-    id: "es-teler-durian",
-    name: "Es Teler Creamy Durian",
-    category: "Signature",
-    description:
-      "Daging durian pilihan berpadu kuah creamy gurih dan topping melimpah.",
-    priceIdr: 25000,
-    jumboPriceIdr: 32000,
-    imageUrl: makeSvgDataUri(
-      "Es Teler Durian",
-      "SIGNATURE",
-      "#6E2B1D",
-      "#3B1710"
-    ),
-    variants: ["Cup Regular", "Cup Jumbo"],
-    addons: [
-      { name: "Extra Keju", priceIdr: 4000 },
-      { name: "Extra Durian", priceIdr: 8000 },
-    ],
-    available: true,
-  },
-  {
-    id: "paket-duo-ripi",
-    name: "Paket Duo Creamy Ripi",
-    category: "Bundle",
-    description:
-      "2 cup Es Teler Original + gratis sendok & kemasan aman untuk sharing.",
-    priceIdr: 34000,
-    jumboPriceIdr: 42000,
-    imageUrl: makeSvgDataUri(
-      "Paket Duo Ripi",
-      "BUNDLE",
-      "#9A3412",
-      "#6A1B1A"
-    ),
-    variants: ["2x Cup Regular", "2x Cup Jumbo"],
-    addons: [{ name: "Extra Keju", priceIdr: 4000 }],
+    id: "dimsum-ori-saus",
+    name: "Dimsum Goreng Original (Saus Dimsum)",
+    type: "Makanan",
+    category: "Best Seller",
+    description: "3pcs Rp 15.000 • 4pcs Rp 20.000 • 5pcs Rp 24.000.",
+    priceIdr: 15000,
+    imageUrl: makeSvgDataUri("Dimsum Ori", "MAKANAN", "#9A3412", "#431407"),
+    variants: ["3pcs", "4pcs (+Rp 5.000)", "5pcs (+Rp 9.000)"],
+    addons: [],
     available: true,
   },
 ];
