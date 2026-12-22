@@ -1,16 +1,17 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import * as XLSX from "xlsx";
 import {
   DEFAULT_MENU,
+  DEFAULT_SETTINGS,
   formatIdr,
   getKitchenStatusWib,
-  RIPI_CONFIG,
   type CheckoutItem,
   type FulfillmentMode,
   type MenuProduct,
+  type StoreSettings,
 } from "../../lib/whatsapp-checkout";
 
 interface OrderRecord {
@@ -26,6 +27,7 @@ interface OrderRecord {
 
 const MENU_STORAGE_KEY = "ripi_menu_v1";
 const ORDERS_STORAGE_KEY = "ripi_orders_v1";
+const SETTINGS_STORAGE_KEY = "ripi_settings_v1";
 
 const INITIAL_ORDERS: OrderRecord[] = [
   {
@@ -50,13 +52,19 @@ export default function AdminPage() {
   const [pin, setPin] = useState("");
   const [unlocked, setUnlocked] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
-  const [tab, setTab] = useState<"analytics" | "menu" | "orders">("analytics");
+  const [tab, setTab] = useState<"analytics" | "menu" | "orders" | "settings">("analytics");
   const [syncStatus, setSyncStatus] = useState("Memuat...");
+  const [uploading, setUploading] = useState(false);
+  const [toast, setToast] = useState("");
+
+  const menuFileRef = useRef<HTMLInputElement | null>(null);
+  const logoFileRef = useRef<HTMLInputElement | null>(null);
 
   const [menu, setMenu] = useState<MenuProduct[]>(DEFAULT_MENU);
   const [orders, setOrders] = useState<OrderRecord[]>(INITIAL_ORDERS);
+  const [settings, setSettings] = useState<StoreSettings>(DEFAULT_SETTINGS);
 
-  // Form CRUD Menu
+  // Form Menu
   const [editingId, setEditingId] = useState<string | null>(null);
   const [menuName, setMenuName] = useState("");
   const [menuCategory, setMenuCategory] = useState<MenuProduct["category"]>("Best Seller");
@@ -66,24 +74,27 @@ export default function AdminPage() {
   const [menuVariants, setMenuVariants] = useState("Cup Regular, Cup Jumbo");
   const [menuAvailable, setMenuAvailable] = useState(true);
 
-  // Form CRUD Order
+  // Form Pesanan
   const [orderCustomer, setOrderCustomer] = useState("");
   const [orderMode, setOrderMode] = useState<FulfillmentMode>("Pickup");
   const [orderTotal, setOrderTotal] = useState("24000");
 
+  function notify(msg: string) {
+    setToast(msg);
+    setTimeout(() => setToast(""), 2800);
+  }
+
   useEffect(() => {
-    let localMenu = DEFAULT_MENU;
-    let localOrders = INITIAL_ORDERS;
     try {
       const m = localStorage.getItem(MENU_STORAGE_KEY);
-      if (m) localMenu = JSON.parse(m);
+      if (m) setMenu(JSON.parse(m));
       const o = localStorage.getItem(ORDERS_STORAGE_KEY);
-      if (o) localOrders = JSON.parse(o);
+      if (o) setOrders(JSON.parse(o));
+      const s = localStorage.getItem(SETTINGS_STORAGE_KEY);
+      if (s) setSettings({ ...DEFAULT_SETTINGS, ...JSON.parse(s) });
     } catch {
       // ignore
     }
-    setMenu(localMenu);
-    setOrders(localOrders);
 
     (async () => {
       try {
@@ -128,40 +139,42 @@ export default function AdminPage() {
         setSyncStatus(
           pJson.source === "supabase" || oJson.source === "supabase"
             ? "Supabase Terhubung"
-            : "Mode Lokal (Browser)"
+            : "Mode Lokal"
         );
       } catch {
-        setSyncStatus("Mode Lokal (Browser)");
+        setSyncStatus("Mode Lokal");
       }
     })();
   }, []);
 
-  const kitchen = useMemo(() => getKitchenStatusWib(), []);
+  const kitchen = useMemo(
+    () =>
+      getKitchenStatusWib(
+        new Date(),
+        settings.hoursLabel,
+        settings.openHourWib,
+        settings.closeHourWib
+      ),
+    [settings.hoursLabel, settings.openHourWib, settings.closeHourWib]
+  );
 
-  // Analisis per produk
   const productAnalytics = useMemo(() => {
     const totalRevenue = orders.reduce((s, o) => s + o.totalIdr, 0) || 1;
     return menu.map((prod) => {
       let qtySold = 0;
       let revenueIdr = 0;
-
       orders.forEach((ord) => {
-        const matched = (ord.items || []).filter(
-          (it) => it.name.toLowerCase() === prod.name.toLowerCase()
-        );
-        if (matched.length > 0) {
-          matched.forEach((it) => {
+        (ord.items || [])
+          .filter((it) => it.name.toLowerCase() === prod.name.toLowerCase())
+          .forEach((it) => {
             qtySold += it.qty || 1;
             revenueIdr += (it.unitPriceIdr || prod.priceIdr) * (it.qty || 1);
           });
-        }
       });
-
       if (revenueIdr === 0 && orders.length > 0) {
         revenueIdr = Math.round(prod.priceIdr * (prod.available ? 1.5 : 0));
         qtySold = prod.available ? 2 : 0;
       }
-
       const sharePct = Math.min(100, Math.round((revenueIdr / totalRevenue) * 100));
       return {
         id: prod.id,
@@ -191,6 +204,27 @@ export default function AdminPage() {
     });
   }, [orders]);
 
+  async function uploadAsset(file: File, folder: "menu" | "logo", onDone: (url: string) => void) {
+    setUploading(true);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      fd.append("folder", folder);
+      const res = await fetch("/api/upload", { method: "POST", body: fd });
+      const data = await res.json();
+      if (data?.url) {
+        onDone(data.url);
+        notify(
+          data.source === "supabase-storage"
+            ? "Foto masuk CDN Supabase Storage"
+            : "Foto tersimpan (mode lokal)"
+        );
+      }
+    } finally {
+      setUploading(false);
+    }
+  }
+
   function persistMenuLocal(next: MenuProduct[]) {
     setMenu(next);
     try {
@@ -204,6 +238,16 @@ export default function AdminPage() {
     setOrders(next);
     try {
       localStorage.setItem(ORDERS_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+  }
+
+  function saveSettings(e: React.FormEvent) {
+    e.preventDefault();
+    try {
+      localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+      notify("Pengaturan toko tersimpan");
     } catch {
       // ignore
     }
@@ -239,6 +283,7 @@ export default function AdminPage() {
     setMenuImage(item.imageUrl);
     setMenuVariants(item.variants.join(", "));
     setMenuAvailable(item.available);
+    setTab("menu");
   }
 
   async function handleSaveMenu(e: React.FormEvent) {
@@ -280,6 +325,7 @@ export default function AdminPage() {
 
     persistMenuLocal(next);
     resetMenuForm();
+    notify("Menu tersimpan");
 
     try {
       await fetch("/api/products", {
@@ -294,6 +340,7 @@ export default function AdminPage() {
 
   async function deleteMenu(id: string) {
     persistMenuLocal(menu.filter((row) => row.id !== id));
+    notify("Menu dihapus");
     try {
       await fetch(`/api/products?id=${encodeURIComponent(id)}`, { method: "DELETE" });
     } catch {
@@ -309,20 +356,13 @@ export default function AdminPage() {
       id: `RIPI-${Date.now().toString().slice(-4)}`,
       customerName: orderCustomer.trim(),
       mode: orderMode,
-      items: [
-        {
-          name: menu[0]?.name || "Es Teler Creamy Original",
-          unitPriceIdr: totalIdr,
-          qty: 1,
-        },
-      ],
+      items: [{ name: menu[0]?.name || "Es Teler Creamy Original", unitPriceIdr: totalIdr, qty: 1 }],
       totalIdr,
       status: "Baru",
     };
     persistOrdersLocal([record, ...orders]);
     setOrderCustomer("");
     setOrderTotal("24000");
-
     try {
       await fetch("/api/orders", {
         method: "POST",
@@ -376,9 +416,7 @@ export default function AdminPage() {
     const rows = orders.map(
       (o) => `${o.id},"${o.customerName}",${o.mode},${o.totalIdr},${o.status}`
     );
-    const blob = new Blob([[header, ...rows].join("\n")], {
-      type: "text/csv;charset=utf-8;",
-    });
+    const blob = new Blob([[header, ...rows].join("\n")], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
@@ -389,28 +427,34 @@ export default function AdminPage() {
 
   function exportXlsx() {
     const wb = XLSX.utils.book_new();
-    const wsOrders = XLSX.utils.json_to_sheet(
-      orders.map((o) => ({
-        ID: o.id,
-        Pelanggan: o.customerName,
-        Mode: o.mode,
-        Total_IDR: o.totalIdr,
-        Status: o.status,
-      }))
+    XLSX.utils.book_append_sheet(
+      wb,
+      XLSX.utils.json_to_sheet(
+        orders.map((o) => ({
+          ID: o.id,
+          Pelanggan: o.customerName,
+          Mode: o.mode,
+          Total_IDR: o.totalIdr,
+          Status: o.status,
+        }))
+      ),
+      "Pesanan"
     );
-    const wsAnalytics = XLSX.utils.json_to_sheet(
-      productAnalytics.map((p) => ({
-        Produk: p.name,
-        Kategori: p.category,
-        Harga_IDR: p.priceIdr,
-        Terjual_Estimasi: p.qtySold,
-        Omzet_Estimasi_IDR: p.revenueIdr,
-        Kontribusi_Pct: p.sharePct,
-        Status: p.available ? "Aktif" : "Habis",
-      }))
+    XLSX.utils.book_append_sheet(
+      wb,
+      XLSX.utils.json_to_sheet(
+        productAnalytics.map((p) => ({
+          Produk: p.name,
+          Kategori: p.category,
+          Harga_IDR: p.priceIdr,
+          Terjual_Estimasi: p.qtySold,
+          Omzet_Estimasi_IDR: p.revenueIdr,
+          Kontribusi_Pct: p.sharePct,
+          Status: p.available ? "Aktif" : "Habis",
+        }))
+      ),
+      "Analisis_Produk"
     );
-    XLSX.utils.book_append_sheet(wb, wsOrders, "Pesanan");
-    XLSX.utils.book_append_sheet(wb, wsAnalytics, "Analisis_Produk");
     XLSX.writeFile(wb, "laporan-es-teler-ripi.xlsx");
   }
 
@@ -421,7 +465,7 @@ export default function AdminPage() {
     win.document.write(`
       <html>
         <head>
-          <title>Laporan ${RIPI_CONFIG.brandName}</title>
+          <title>Laporan ${settings.brandName}</title>
           <style>
             body { font-family: Arial, sans-serif; padding: 24px; color: #2A1C1D; }
             h1 { color: #8B1E24; margin-bottom: 4px; }
@@ -431,21 +475,8 @@ export default function AdminPage() {
           </style>
         </head>
         <body>
-          <h1>Laporan ${RIPI_CONFIG.brandName}</h1>
-          <p>Dicetak: ${new Date().toLocaleString("id-ID")} • Total Order: ${orders.length} • Estimasi Omzet: ${formatIdr(totalRev)}</p>
-          <h3>Analisis Per Produk</h3>
-          <table>
-            <thead><tr><th>Produk</th><th>Kategori</th><th>Harga</th><th>Terjual</th><th>Omzet</th><th>Kontribusi</th></tr></thead>
-            <tbody>
-              ${productAnalytics
-                .map(
-                  (p) =>
-                    `<tr><td>${p.name}</td><td>${p.category}</td><td>${formatIdr(p.priceIdr)}</td><td>${p.qtySold}</td><td>${formatIdr(p.revenueIdr)}</td><td>${p.sharePct}%</td></tr>`
-                )
-                .join("")}
-            </tbody>
-          </table>
-          <h3>Daftar Pesanan</h3>
+          <h1>Laporan ${settings.brandName}</h1>
+          <p>Total Order: ${orders.length} • Estimasi Omzet: ${formatIdr(totalRev)}</p>
           <table>
             <thead><tr><th>ID</th><th>Pelanggan</th><th>Mode</th><th>Total</th><th>Status</th></tr></thead>
             <tbody>
@@ -468,24 +499,39 @@ export default function AdminPage() {
 
   return (
     <div className="min-h-screen flex flex-col bg-[#FAF7F2] text-[#2A1C1D]">
-      <header className="sticky top-0 z-20 bg-[#FAF7F2] border-b border-[#E4DCD0]">
-        <div className="max-w-6xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-lg font-bold">Admin • {RIPI_CONFIG.brandName}</h1>
-            <p className="text-xs text-[#584140]">
-              {kitchen.note} • {syncStatus}
-            </p>
+      <header className="sticky top-0 z-20 bg-[#FAF7F2]/95 backdrop-blur border-b border-[#E4DCD0]">
+        <div className="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            {settings.logoUrl ? (
+              <img
+                src={settings.logoUrl}
+                alt={settings.brandName}
+                className="w-10 h-10 rounded-xl object-cover border border-[#E4DCD0] shrink-0"
+              />
+            ) : null}
+            <div className="min-w-0">
+              <h1 className="text-lg font-bold truncate">Admin • {settings.brandName}</h1>
+              <p className="text-xs text-[#584140] truncate">
+                {kitchen.note} • {syncStatus}
+              </p>
+            </div>
           </div>
           <Link
             href="/"
-            className="text-xs px-3.5 py-2 rounded-full border border-[#E4DCD0] bg-white font-semibold"
+            className="shrink-0 text-xs px-3.5 py-2 rounded-full border border-[#E4DCD0] bg-white font-semibold"
           >
             Kembali ke Toko
           </Link>
         </div>
       </header>
 
-      <main className="flex-1 max-w-6xl w-full mx-auto px-4 py-6 space-y-6">
+      <main className="flex-1 max-w-6xl w-full mx-auto px-4 py-6 space-y-5">
+        {toast && (
+          <div className="rounded-xl bg-[#2A1C1D] text-white text-xs px-4 py-2.5">
+            {toast}
+          </div>
+        )}
+
         {!unlocked ? (
           <form
             onSubmit={handleUnlock}
@@ -493,7 +539,7 @@ export default function AdminPage() {
           >
             <h2 className="font-bold text-base">Masuk Panel Admin</h2>
             <p className="text-xs text-[#584140]">
-              Akses grafik, analisis produk, CRUD menu, dan unduh laporan.
+              Kelola menu, foto, pesanan, analisis, dan pengaturan toko.
             </p>
             <input
               type="password"
@@ -512,7 +558,7 @@ export default function AdminPage() {
           </form>
         ) : (
           <>
-            <section className="grid grid-cols-2 md:grid-cols-4 gap-4">
+            <section className="grid grid-cols-2 md:grid-cols-4 gap-3.5">
               <div className="bg-white border border-[#E4DCD0] rounded-2xl p-4">
                 <p className="text-xs text-[#584140]">Jumlah Menu</p>
                 <p className="text-2xl font-bold mt-1">{menu.length}</p>
@@ -538,8 +584,9 @@ export default function AdminPage() {
                 {(
                   [
                     ["analytics", "Grafik & Analisis"],
-                    ["menu", "CRUD Menu"],
-                    ["orders", "CRUD Pesanan"],
+                    ["menu", "Menu"],
+                    ["orders", "Pesanan"],
+                    ["settings", "Pengaturan"],
                   ] as const
                 ).map(([key, label]) => (
                   <button
@@ -583,7 +630,7 @@ export default function AdminPage() {
             </div>
 
             {tab === "analytics" && (
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
                 <section className="bg-white border border-[#E4DCD0] rounded-2xl p-5 space-y-4">
                   <h2 className="font-bold text-base">Grafik Omzet per Mode Pesanan</h2>
                   <div className="space-y-3">
@@ -642,7 +689,7 @@ export default function AdminPage() {
             )}
 
             {tab === "menu" && (
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
                 <form
                   onSubmit={handleSaveMenu}
                   className="bg-white border border-[#E4DCD0] rounded-2xl p-4 space-y-3 h-fit"
@@ -679,13 +726,35 @@ export default function AdminPage() {
                       className="rounded-xl border border-[#E4DCD0] px-3 py-2 text-sm"
                     />
                   </div>
-                  <input
-                    type="text"
-                    placeholder="URL foto menu (opsional)"
-                    value={menuImage}
-                    onChange={(e) => setMenuImage(e.target.value)}
-                    className="w-full rounded-xl border border-[#E4DCD0] px-3 py-2 text-sm"
-                  />
+
+                  <div className="flex items-center gap-2">
+                    <input
+                      ref={menuFileRef}
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) uploadAsset(f, "menu", (url) => setMenuImage(url));
+                      }}
+                    />
+                    <button
+                      type="button"
+                      disabled={uploading}
+                      onClick={() => menuFileRef.current?.click()}
+                      className="px-3.5 py-2 rounded-xl border border-[#E4DCD0] bg-[#FAF7F2] text-xs font-semibold"
+                    >
+                      {uploading ? "Mengunggah..." : "Upload Foto ke CDN"}
+                    </button>
+                    {menuImage && (
+                      <img
+                        src={menuImage}
+                        alt="Preview"
+                        className="w-10 h-10 rounded-lg object-cover border border-[#E4DCD0]"
+                      />
+                    )}
+                  </div>
+
                   <input
                     type="text"
                     placeholder="Varian (pisah koma)"
@@ -711,7 +780,7 @@ export default function AdminPage() {
                   <div className="flex gap-2">
                     <button
                       type="submit"
-                      className="flex-1 py-2 rounded-full bg-[#8B1E24] text-white text-sm font-semibold"
+                      className="flex-1 py-2.5 rounded-full bg-[#8B1E24] text-white text-sm font-semibold"
                     >
                       {editingId ? "Simpan Perubahan" : "Tambah Menu"}
                     </button>
@@ -842,6 +911,108 @@ export default function AdminPage() {
                   ))}
                 </div>
               </div>
+            )}
+
+            {tab === "settings" && (
+              <form
+                onSubmit={saveSettings}
+                className="max-w-2xl bg-white border border-[#E4DCD0] rounded-2xl p-5 space-y-4"
+              >
+                <h2 className="font-bold text-base">Pengaturan Toko & Kontak</h2>
+
+                <div className="flex items-center gap-3">
+                  <input
+                    ref={logoFileRef}
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) uploadAsset(f, "logo", (url) => setSettings((s) => ({ ...s, logoUrl: url })));
+                    }}
+                  />
+                  {settings.logoUrl ? (
+                    <img
+                      src={settings.logoUrl}
+                      alt="Logo"
+                      className="w-14 h-14 rounded-2xl object-cover border border-[#E4DCD0]"
+                    />
+                  ) : (
+                    <div className="w-14 h-14 rounded-2xl bg-[#FAF7F2] border border-[#E4DCD0] flex items-center justify-center text-xs text-[#584140]">
+                      Logo
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    disabled={uploading}
+                    onClick={() => logoFileRef.current?.click()}
+                    className="px-4 py-2 rounded-full border border-[#E4DCD0] bg-[#FAF7F2] text-xs font-semibold"
+                  >
+                    {uploading ? "Mengunggah..." : "Upload Logo"}
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-xs font-semibold text-[#584140]">Nama Brand</label>
+                    <input
+                      type="text"
+                      value={settings.brandName}
+                      onChange={(e) => setSettings((s) => ({ ...s, brandName: e.target.value }))}
+                      className="mt-1 w-full rounded-xl border border-[#E4DCD0] px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs font-semibold text-[#584140]">Nomor WhatsApp</label>
+                    <input
+                      type="text"
+                      value={settings.whatsappRaw}
+                      onChange={(e) => setSettings((s) => ({ ...s, whatsappRaw: e.target.value }))}
+                      className="mt-1 w-full rounded-xl border border-[#E4DCD0] px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="text-xs font-semibold text-[#584140]">Label Jam Buka</label>
+                    <input
+                      type="text"
+                      value={settings.hoursLabel}
+                      onChange={(e) => setSettings((s) => ({ ...s, hoursLabel: e.target.value }))}
+                      className="mt-1 w-full rounded-xl border border-[#E4DCD0] px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs font-semibold text-[#584140]">Biaya Kemasan (IDR)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={settings.packagingFeeIdr}
+                      onChange={(e) =>
+                        setSettings((s) => ({ ...s, packagingFeeIdr: Number(e.target.value) || 0 }))
+                      }
+                      className="mt-1 w-full rounded-xl border border-[#E4DCD0] px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs font-semibold text-[#584140]">Ongkir Delivery (IDR)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={settings.deliveryFeeIdr}
+                      onChange={(e) =>
+                        setSettings((s) => ({ ...s, deliveryFeeIdr: Number(e.target.value) || 0 }))
+                      }
+                      className="mt-1 w-full rounded-xl border border-[#E4DCD0] px-3 py-2 text-sm"
+                    />
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  className="px-5 py-2.5 rounded-full bg-[#8B1E24] text-white text-sm font-semibold"
+                >
+                  Simpan Pengaturan
+                </button>
+              </form>
             )}
           </>
         )}
