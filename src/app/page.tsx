@@ -9,7 +9,7 @@ import {
   RIPI_CONFIG,
   type CheckoutItem,
   type FulfillmentMode,
-} from "@/lib/whatsapp-checkout";
+} from "../lib/whatsapp-checkout";
 
 interface MenuProduct {
   id: string;
@@ -60,7 +60,9 @@ export default function StorefrontPage() {
 
   function addItem(item: MenuProduct) {
     setCart((prev) => {
-      const idx = prev.findIndex((c) => c.name === item.name && c.variant === item.variants[0]);
+      const idx = prev.findIndex(
+        (c) => c.name === item.name && c.variant === item.variants[0]
+      );
       if (idx >= 0) {
         const next = [...prev];
         next[idx] = { ...next[idx], qty: next[idx].qty + 1 };
@@ -90,7 +92,7 @@ export default function StorefrontPage() {
   });
 
   return (
-    <div className="min-h-screen flex flex-col">
+    <div className="min-h-screen flex flex-col bg-[#FAF7F2] text-[#2A1C1D]">
       <header className="sticky top-0 z-20 bg-[#FAF7F2] border-b border-[#E4DCD0]">
         <div className="max-w-5xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
           <div>
@@ -98,7 +100,10 @@ export default function StorefrontPage() {
             <p className="text-xs text-[#584140]">{kitchen.note}</p>
           </div>
           <div className="flex items-center gap-2">
-            <Link href="/admin" className="text-xs px-3 py-1.5 rounded-full border border-[#E4DCD0] bg-white">
+            <Link
+              href="/admin"
+              className="text-xs px-3 py-1.5 rounded-full border border-[#E4DCD0] bg-white"
+            >
               Admin
             </Link>
             <a
@@ -107,7 +112,8 @@ export default function StorefrontPage() {
               rel="noopener noreferrer"
               className="text-xs font-semibold px-4 py-2 rounded-full bg-[#8B1E24] text-white"
             >
-              WA ({cart.reduce((s, i) => s + i.qty, 0)}) • {formatIdr(checkout.totalIdr)}
+              WA ({cart.reduce((s, i) => s + i.qty, 0)}) •{" "}
+              {formatIdr(checkout.totalIdr)}
             </a>
           </div>
         </div>
@@ -121,7 +127,9 @@ export default function StorefrontPage() {
               type="button"
               onClick={() => setMode(m)}
               className={`px-4 py-1.5 rounded-full text-sm border ${
-                mode === m ? "bg-[#8B1E24] text-white border-[#8B1E24]" : "bg-white border-[#E4DCD0]"
+                mode === m
+                  ? "bg-[#8B1E24] text-white border-[#8B1E24]"
+                  : "bg-white border-[#E4DCD0]"
               }`}
             >
               {m}
@@ -131,11 +139,18 @@ export default function StorefrontPage() {
 
         <section className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {MENU.map((item) => (
-            <article key={item.id} className="bg-white border border-[#E4DCD0] rounded-2xl p-4 flex flex-col justify-between gap-3">
+            <article
+              key={item.id}
+              className="bg-white border border-[#E4DCD0] rounded-2xl p-4 flex flex-col justify-between gap-3"
+            >
               <div>
-                <span className="text-xs text-[#8B1E24] font-semibold">{item.category}</span>
+                <span className="text-xs text-[#8B1E24] font-semibold">
+                  {item.category}
+                </span>
                 <h2 className="text-base font-bold mt-0.5">{item.name}</h2>
-                <p className="text-sm font-semibold text-[#584140] mt-1">{formatIdr(item.priceIdr)}</p>
+                <p className="text-sm font-semibold text-[#584140] mt-1">
+                  {formatIdr(item.priceIdr)}
+                </p>
               </div>
               <button
                 type="button"
@@ -149,7 +164,9 @@ export default function StorefrontPage() {
         </section>
 
         <section className="bg-white border border-[#E4DCD0] rounded-2xl p-4 space-y-3">
-          <h2 className="font-bold">Ringkasan Checkout ({checkout.effectiveMode})</h2>
+          <h2 className="font-bold">
+            Ringkasan Checkout ({checkout.effectiveMode})
+          </h2>
           <input
             type="text"
             placeholder="Nama pemesan"
