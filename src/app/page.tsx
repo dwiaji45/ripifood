@@ -11,12 +11,29 @@ import {
   type CheckoutItem,
   type FulfillmentMode,
   type MenuProduct,
+  type ProductType,
   type StoreSettings,
 } from "../lib/whatsapp-checkout";
 
 const MENU_STORAGE_KEY = "ripi_menu_v1";
 const SETTINGS_STORAGE_KEY = "ripi_settings_v1";
 const MAPS_URL = "https://maps.app.goo.gl/kpNyJjhpeqZUyPpn7?g_st=ac";
+
+function inferType(item: MenuProduct): ProductType {
+  if (item.type === "Minuman" || item.type === "Makanan") return item.type;
+  const text = `${item.name} ${item.description}`.toLowerCase();
+  if (
+    text.includes("teler") ||
+    text.includes("avocado") ||
+    text.includes("alpucok") ||
+    text.includes("ubi") ||
+    text.includes("jadoel") ||
+    text.includes("es ")
+  ) {
+    return "Minuman";
+  }
+  return "Makanan";
+}
 
 function getVariantExtra(item: MenuProduct, variant: string): number {
   const match = variant.match(/\(\+?\s*Rp\s*([\d.]+)\)/i);
@@ -46,6 +63,7 @@ function getUnitPrice(
 export default function StorefrontPage() {
   const [menu, setMenu] = useState<MenuProduct[]>(DEFAULT_MENU);
   const [settings, setSettings] = useState<StoreSettings>(DEFAULT_SETTINGS);
+  const [menuType, setMenuType] = useState<"Semua" | ProductType>("Semua");
   const [category, setCategory] = useState<string>("Semua");
   const [query, setQuery] = useState("");
   const [mode, setMode] = useState<FulfillmentMode>("Pickup");
@@ -65,7 +83,7 @@ export default function StorefrontPage() {
       if (savedMenu) {
         const parsed = JSON.parse(savedMenu) as MenuProduct[];
         if (Array.isArray(parsed) && parsed.length > 0) {
-          setMenu(parsed);
+          setMenu(parsed.map((item) => ({ ...item, type: inferType(item) })));
         }
       }
       const savedSettings = localStorage.getItem(SETTINGS_STORAGE_KEY);
@@ -86,19 +104,25 @@ export default function StorefrontPage() {
           json.data.length > 0
         ) {
           const mapped: MenuProduct[] = json.data.map(
-            (r: Record<string, unknown>) => ({
-              id: String(r.id),
-              name: String(r.name),
-              category: (r.category as MenuProduct["category"]) || "Best Seller",
-              description: String(r.description || ""),
-              priceIdr: Number(r.price_idr || 0),
-              imageUrl: String(r.image_url || DEFAULT_MENU[0].imageUrl),
-              variants: Array.isArray(r.variants)
-                ? (r.variants as string[])
-                : ["Cup Regular"],
-              addons: Array.isArray(r.addons) ? (r.addons as MenuProduct["addons"]) : [],
-              available: Boolean(r.available ?? true),
-            })
+            (r: Record<string, unknown>) => {
+              const base: MenuProduct = {
+                id: String(r.id),
+                name: String(r.name),
+                type: (r.type as ProductType) || "Minuman",
+                category: (r.category as MenuProduct["category"]) || "Best Seller",
+                description: String(r.description || ""),
+                priceIdr: Number(r.price_idr || 0),
+                imageUrl: String(r.image_url || DEFAULT_MENU[0].imageUrl),
+                variants: Array.isArray(r.variants)
+                  ? (r.variants as string[])
+                  : ["Cup Regular"],
+                addons: Array.isArray(r.addons)
+                  ? (r.addons as MenuProduct["addons"])
+                  : [],
+                available: Boolean(r.available ?? true),
+              };
+              return { ...base, type: inferType(base) };
+            }
           );
           setMenu(mapped);
           localStorage.setItem(MENU_STORAGE_KEY, JSON.stringify(mapped));
@@ -126,14 +150,25 @@ export default function StorefrontPage() {
     const q = query.trim().toLowerCase();
     return menu.filter((item) => {
       if (!item.available) return false;
+      const itemType = inferType(item);
+      const matchType = menuType === "Semua" || itemType === menuType;
       const matchCat = category === "Semua" || item.category === category;
       const matchQuery =
         !q ||
         item.name.toLowerCase().includes(q) ||
         item.description.toLowerCase().includes(q);
-      return matchCat && matchQuery;
+      return matchType && matchCat && matchQuery;
     });
-  }, [menu, category, query]);
+  }, [menu, menuType, category, query]);
+
+  const drinkItems = useMemo(
+    () => filteredMenu.filter((i) => inferType(i) === "Minuman"),
+    [filteredMenu]
+  );
+  const foodItems = useMemo(
+    () => filteredMenu.filter((i) => inferType(i) === "Makanan"),
+    [filteredMenu]
+  );
 
   function toggleAddon(productId: string, addonName: string) {
     setSelectedAddons((prev) => {
@@ -230,6 +265,114 @@ export default function StorefrontPage() {
 
   const waContactUrl = `https://wa.me/${normalizeWaMe(settings.whatsappRaw)}`;
 
+  function renderMenuGrid(items: MenuProduct[]) {
+    return (
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+        {items.map((item) => {
+          const activeVariant =
+            selectedVariant[item.id] || item.variants[0] || "Standard";
+          const activeAddons = selectedAddons[item.id] || [];
+          const displayPrice = getUnitPrice(item, activeVariant, activeAddons);
+
+          return (
+            <article
+              key={item.id}
+              className="bg-white border border-[#E4DCD0] rounded-2xl overflow-hidden flex flex-col justify-between shadow-sm"
+            >
+              <div>
+                <img
+                  src={item.imageUrl}
+                  alt={item.name}
+                  className="w-full h-44 object-cover bg-[#F2ECE3]"
+                />
+                <div className="p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs text-[#8B1E24] font-semibold">
+                      {inferType(item)} • {item.category}
+                    </span>
+                    <span className="text-sm font-bold text-[#2A1C1D]">
+                      {formatIdr(displayPrice)}
+                    </span>
+                  </div>
+                  <div>
+                    <h3 className="text-base font-bold">{item.name}</h3>
+                    <p className="text-xs text-[#584140] mt-1 leading-relaxed">
+                      {item.description}
+                    </p>
+                  </div>
+
+                  {item.variants.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {item.variants.map((v) => {
+                        const extra = getVariantExtra(item, v);
+                        const cleanLabel = v.replace(
+                          /\s*\(\+?\s*Rp\s*[\d.]+\)/i,
+                          ""
+                        );
+                        return (
+                          <button
+                            key={v}
+                            type="button"
+                            onClick={() =>
+                              setSelectedVariant((prev) => ({
+                                ...prev,
+                                [item.id]: v,
+                              }))
+                            }
+                            className={`text-xs px-2.5 py-1 rounded-full border transition ${
+                              activeVariant === v
+                                ? "bg-[#2A1C1D] text-white border-[#2A1C1D]"
+                                : "bg-[#FAF7F2] text-[#2A1C1D] border-[#E4DCD0]"
+                            }`}
+                          >
+                            {cleanLabel}
+                            {extra > 0 ? ` (+${formatIdr(extra)})` : ""}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {item.addons.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {item.addons.map((addon) => {
+                        const checked = activeAddons.includes(addon.name);
+                        return (
+                          <button
+                            key={addon.name}
+                            type="button"
+                            onClick={() => toggleAddon(item.id, addon.name)}
+                            className={`text-xs px-2.5 py-1 rounded-full border transition ${
+                              checked
+                                ? "bg-[#8B1E24]/10 text-[#8B1E24] border-[#8B1E24] font-semibold"
+                                : "bg-white text-[#584140] border-[#E4DCD0]"
+                            }`}
+                          >
+                            + {addon.name} ({formatIdr(addon.priceIdr)})
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="px-4 pb-4">
+                <button
+                  type="button"
+                  onClick={() => addItem(item)}
+                  className="w-full py-2.5 rounded-full bg-[#8B1E24] text-white text-sm font-semibold hover:bg-[#73181D] transition"
+                >
+                  Tambah ke Keranjang
+                </button>
+              </div>
+            </article>
+          );
+        })}
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen flex flex-col bg-[#FAF7F2] text-[#2A1C1D]">
       <header className="sticky top-0 z-20 bg-[#FAF7F2]/95 backdrop-blur border-b border-[#E4DCD0]">
@@ -312,132 +455,89 @@ export default function StorefrontPage() {
           </div>
         </section>
 
-        <section className="flex flex-col sm:flex-row gap-3 sm:items-center sm:justify-between">
+        <section className="space-y-3">
+          <div className="flex flex-col sm:flex-row gap-3 sm:items-center sm:justify-between">
+            <div className="flex flex-wrap gap-2">
+              {(["Semua", "Minuman", "Makanan"] as const).map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  onClick={() => setMenuType(t)}
+                  className={`px-4 py-2 rounded-full text-sm font-semibold border transition ${
+                    menuType === t
+                      ? "bg-[#2A1C1D] text-white border-[#2A1C1D]"
+                      : "bg-white text-[#2A1C1D] border-[#E4DCD0]"
+                  }`}
+                >
+                  {t}
+                </button>
+              ))}
+            </div>
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Cari minuman / makanan..."
+              className="w-full sm:w-64 rounded-full bg-white border border-[#E4DCD0] px-4 py-2 text-sm"
+            />
+          </div>
+
           <div className="flex flex-wrap gap-2">
             {categories.map((cat) => (
               <button
                 key={cat}
                 type="button"
                 onClick={() => setCategory(cat)}
-                className={`px-4 py-1.5 rounded-full text-sm border transition ${
+                className={`px-3.5 py-1.5 rounded-full text-xs border transition ${
                   category === cat
                     ? "bg-[#8B1E24] text-white border-[#8B1E24]"
-                    : "bg-white text-[#2A1C1D] border-[#E4DCD0]"
+                    : "bg-white text-[#584140] border-[#E4DCD0]"
                 }`}
               >
                 {cat}
               </button>
             ))}
           </div>
-          <input
-            type="search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Cari menu es teler..."
-            className="w-full sm:w-64 rounded-full bg-white border border-[#E4DCD0] px-4 py-2 text-sm"
-          />
         </section>
 
-        <section className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-          {filteredMenu.map((item) => {
-            const activeVariant =
-              selectedVariant[item.id] || item.variants[0] || "Standard";
-            const activeAddons = selectedAddons[item.id] || [];
-            const displayPrice = getUnitPrice(item, activeVariant, activeAddons);
+        {menuType === "Semua" ? (
+          <div className="space-y-8">
+            <section className="space-y-3">
+              <div className="flex items-center justify-between border-b border-[#E4DCD0] pb-2">
+                <h2 className="text-xl font-bold">Minuman ({drinkItems.length})</h2>
+              </div>
+              {drinkItems.length > 0 ? (
+                renderMenuGrid(drinkItems)
+              ) : (
+                <p className="text-sm text-[#584140]">Tidak ada minuman yang cocok.</p>
+              )}
+            </section>
 
-            return (
-              <article
-                key={item.id}
-                className="bg-white border border-[#E4DCD0] rounded-2xl overflow-hidden flex flex-col justify-between shadow-sm"
-              >
-                <div>
-                  <img
-                    src={item.imageUrl}
-                    alt={item.name}
-                    className="w-full h-44 object-cover bg-[#F2ECE3]"
-                  />
-                  <div className="p-4 space-y-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs text-[#8B1E24] font-semibold">
-                        {item.category}
-                      </span>
-                      <span className="text-sm font-bold text-[#2A1C1D]">
-                        {formatIdr(displayPrice)}
-                      </span>
-                    </div>
-                    <div>
-                      <h3 className="text-base font-bold">{item.name}</h3>
-                      <p className="text-xs text-[#584140] mt-1 leading-relaxed">
-                        {item.description}
-                      </p>
-                    </div>
-
-                    {item.variants.length > 0 && (
-                      <div className="flex flex-wrap gap-1.5">
-                        {item.variants.map((v) => {
-                          const extra = getVariantExtra(item, v);
-                          const cleanLabel = v.replace(/\s*\(\+?\s*Rp\s*[\d.]+\)/i, "");
-                          return (
-                            <button
-                              key={v}
-                              type="button"
-                              onClick={() =>
-                                setSelectedVariant((prev) => ({
-                                  ...prev,
-                                  [item.id]: v,
-                                }))
-                              }
-                              className={`text-xs px-2.5 py-1 rounded-full border transition ${
-                                activeVariant === v
-                                  ? "bg-[#2A1C1D] text-white border-[#2A1C1D]"
-                                  : "bg-[#FAF7F2] text-[#2A1C1D] border-[#E4DCD0]"
-                              }`}
-                            >
-                              {cleanLabel}
-                              {extra > 0 ? ` (+${formatIdr(extra)})` : ""}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-
-                    {item.addons.length > 0 && (
-                      <div className="flex flex-wrap gap-1.5">
-                        {item.addons.map((addon) => {
-                          const checked = activeAddons.includes(addon.name);
-                          return (
-                            <button
-                              key={addon.name}
-                              type="button"
-                              onClick={() => toggleAddon(item.id, addon.name)}
-                              className={`text-xs px-2.5 py-1 rounded-full border transition ${
-                                checked
-                                  ? "bg-[#8B1E24]/10 text-[#8B1E24] border-[#8B1E24] font-semibold"
-                                  : "bg-white text-[#584140] border-[#E4DCD0]"
-                              }`}
-                            >
-                              + {addon.name} ({formatIdr(addon.priceIdr)})
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                <div className="px-4 pb-4">
-                  <button
-                    type="button"
-                    onClick={() => addItem(item)}
-                    className="w-full py-2.5 rounded-full bg-[#8B1E24] text-white text-sm font-semibold hover:bg-[#73181D] transition"
-                  >
-                    Tambah ke Keranjang
-                  </button>
-                </div>
-              </article>
-            );
-          })}
-        </section>
+            <section className="space-y-3">
+              <div className="flex items-center justify-between border-b border-[#E4DCD0] pb-2">
+                <h2 className="text-xl font-bold">Makanan ({foodItems.length})</h2>
+              </div>
+              {foodItems.length > 0 ? (
+                renderMenuGrid(foodItems)
+              ) : (
+                <p className="text-sm text-[#584140]">Tidak ada makanan yang cocok.</p>
+              )}
+            </section>
+          </div>
+        ) : (
+          <section className="space-y-3">
+            <div className="flex items-center justify-between border-b border-[#E4DCD0] pb-2">
+              <h2 className="text-xl font-bold">
+                {menuType} ({filteredMenu.length})
+              </h2>
+            </div>
+            {filteredMenu.length > 0 ? (
+              renderMenuGrid(filteredMenu)
+            ) : (
+              <p className="text-sm text-[#584140]">Tidak ada menu yang cocok.</p>
+            )}
+          </section>
+        )}
 
         <section
           id="checkout"
@@ -479,7 +579,7 @@ export default function StorefrontPage() {
                     <p className="font-semibold">{row.name}</p>
                     <p className="text-xs text-[#584140]">
                       {[row.variant, ...(row.addons || [])].filter(Boolean).join(" • ")} •{" "}
-                      {formatIdr(row.unitPriceIdr)}/cup
+                      {formatIdr(row.unitPriceIdr)}/item
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
