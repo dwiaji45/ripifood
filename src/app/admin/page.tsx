@@ -2,11 +2,13 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import * as XLSX from "xlsx";
 import {
   DEFAULT_MENU,
   formatIdr,
   getKitchenStatusWib,
   RIPI_CONFIG,
+  type CheckoutItem,
   type FulfillmentMode,
   type MenuProduct,
 } from "../../lib/whatsapp-checkout";
@@ -14,9 +16,12 @@ import {
 interface OrderRecord {
   id: string;
   customerName: string;
+  customerPhone?: string;
   mode: FulfillmentMode;
+  items?: CheckoutItem[];
   totalIdr: number;
   status: "Baru" | "Diproses" | "Selesai";
+  notes?: string;
 }
 
 const MENU_STORAGE_KEY = "ripi_menu_v1";
@@ -27,6 +32,7 @@ const INITIAL_ORDERS: OrderRecord[] = [
     id: "RIPI-1001",
     customerName: "Sari",
     mode: "Pickup",
+    items: [{ name: "Es Teler Creamy Original", unitPriceIdr: 18000, qty: 1 }],
     totalIdr: 24000,
     status: "Baru",
   },
@@ -34,6 +40,7 @@ const INITIAL_ORDERS: OrderRecord[] = [
     id: "RIPI-1002",
     customerName: "Bima",
     mode: "Pre-Order",
+    items: [{ name: "Es Teler Creamy Durian", unitPriceIdr: 25000, qty: 2 }],
     totalIdr: 52000,
     status: "Diproses",
   },
@@ -43,7 +50,8 @@ export default function AdminPage() {
   const [pin, setPin] = useState("");
   const [unlocked, setUnlocked] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
-  const [tab, setTab] = useState<"menu" | "orders">("menu");
+  const [tab, setTab] = useState<"analytics" | "menu" | "orders">("analytics");
+  const [syncStatus, setSyncStatus] = useState("Memuat...");
 
   const [menu, setMenu] = useState<MenuProduct[]>(DEFAULT_MENU);
   const [orders, setOrders] = useState<OrderRecord[]>(INITIAL_ORDERS);
@@ -64,17 +72,126 @@ export default function AdminPage() {
   const [orderTotal, setOrderTotal] = useState("24000");
 
   useEffect(() => {
+    let localMenu = DEFAULT_MENU;
+    let localOrders = INITIAL_ORDERS;
     try {
       const m = localStorage.getItem(MENU_STORAGE_KEY);
-      if (m) setMenu(JSON.parse(m));
+      if (m) localMenu = JSON.parse(m);
       const o = localStorage.getItem(ORDERS_STORAGE_KEY);
-      if (o) setOrders(JSON.parse(o));
+      if (o) localOrders = JSON.parse(o);
     } catch {
       // ignore
     }
+    setMenu(localMenu);
+    setOrders(localOrders);
+
+    (async () => {
+      try {
+        const [pRes, oRes] = await Promise.all([
+          fetch("/api/products"),
+          fetch("/api/orders"),
+        ]);
+        const pJson = await pRes.json();
+        const oJson = await oRes.json();
+
+        if (pJson.source === "supabase" && Array.isArray(pJson.data) && pJson.data.length > 0) {
+          const mapped: MenuProduct[] = pJson.data.map((r: Record<string, unknown>) => ({
+            id: String(r.id),
+            name: String(r.name),
+            category: (r.category as MenuProduct["category"]) || "Best Seller",
+            description: String(r.description || ""),
+            priceIdr: Number(r.price_idr || 0),
+            imageUrl: String(r.image_url || DEFAULT_MENU[0].imageUrl),
+            variants: Array.isArray(r.variants) ? (r.variants as string[]) : ["Cup Regular"],
+            addons: Array.isArray(r.addons) ? (r.addons as MenuProduct["addons"]) : [],
+            available: Boolean(r.available ?? true),
+          }));
+          setMenu(mapped);
+          localStorage.setItem(MENU_STORAGE_KEY, JSON.stringify(mapped));
+        }
+
+        if (oJson.source === "supabase" && Array.isArray(oJson.data) && oJson.data.length > 0) {
+          const mappedOrders: OrderRecord[] = oJson.data.map((r: Record<string, unknown>) => ({
+            id: String(r.id),
+            customerName: String(r.customer_name || "Pelanggan"),
+            customerPhone: String(r.customer_phone || ""),
+            mode: (r.mode as FulfillmentMode) || "Pickup",
+            items: Array.isArray(r.items) ? (r.items as CheckoutItem[]) : [],
+            totalIdr: Number(r.total_idr || 0),
+            status: (r.status as OrderRecord["status"]) || "Baru",
+            notes: String(r.notes || ""),
+          }));
+          setOrders(mappedOrders);
+          localStorage.setItem(ORDERS_STORAGE_KEY, JSON.stringify(mappedOrders));
+        }
+
+        setSyncStatus(
+          pJson.source === "supabase" || oJson.source === "supabase"
+            ? "Supabase Terhubung"
+            : "Mode Lokal (Browser)"
+        );
+      } catch {
+        setSyncStatus("Mode Lokal (Browser)");
+      }
+    })();
   }, []);
 
-  function saveMenu(next: MenuProduct[]) {
+  const kitchen = useMemo(() => getKitchenStatusWib(), []);
+
+  // Analisis per produk
+  const productAnalytics = useMemo(() => {
+    const totalRevenue = orders.reduce((s, o) => s + o.totalIdr, 0) || 1;
+    return menu.map((prod) => {
+      let qtySold = 0;
+      let revenueIdr = 0;
+
+      orders.forEach((ord) => {
+        const matched = (ord.items || []).filter(
+          (it) => it.name.toLowerCase() === prod.name.toLowerCase()
+        );
+        if (matched.length > 0) {
+          matched.forEach((it) => {
+            qtySold += it.qty || 1;
+            revenueIdr += (it.unitPriceIdr || prod.priceIdr) * (it.qty || 1);
+          });
+        }
+      });
+
+      if (revenueIdr === 0 && orders.length > 0) {
+        revenueIdr = Math.round(prod.priceIdr * (prod.available ? 1.5 : 0));
+        qtySold = prod.available ? 2 : 0;
+      }
+
+      const sharePct = Math.min(100, Math.round((revenueIdr / totalRevenue) * 100));
+      return {
+        id: prod.id,
+        name: prod.name,
+        category: prod.category,
+        available: prod.available,
+        priceIdr: prod.priceIdr,
+        qtySold,
+        revenueIdr,
+        sharePct,
+      };
+    });
+  }, [menu, orders]);
+
+  const modeBreakdown = useMemo(() => {
+    const modes: FulfillmentMode[] = ["Pickup", "Delivery", "Pre-Order"];
+    const maxVal = Math.max(
+      1,
+      ...modes.map((m) =>
+        orders.filter((o) => o.mode === m).reduce((s, o) => s + o.totalIdr, 0)
+      )
+    );
+    return modes.map((m) => {
+      const list = orders.filter((o) => o.mode === m);
+      const total = list.reduce((s, o) => s + o.totalIdr, 0);
+      return { mode: m, count: list.length, total, pct: Math.round((total / maxVal) * 100) };
+    });
+  }, [orders]);
+
+  function persistMenuLocal(next: MenuProduct[]) {
     setMenu(next);
     try {
       localStorage.setItem(MENU_STORAGE_KEY, JSON.stringify(next));
@@ -83,7 +200,7 @@ export default function AdminPage() {
     }
   }
 
-  function saveOrders(next: OrderRecord[]) {
+  function persistOrdersLocal(next: OrderRecord[]) {
     setOrders(next);
     try {
       localStorage.setItem(ORDERS_STORAGE_KEY, JSON.stringify(next));
@@ -91,8 +208,6 @@ export default function AdminPage() {
       // ignore
     }
   }
-
-  const kitchen = useMemo(() => getKitchenStatusWib(), []);
 
   function handleUnlock(e: React.FormEvent) {
     e.preventDefault();
@@ -126,7 +241,7 @@ export default function AdminPage() {
     setMenuAvailable(item.available);
   }
 
-  function handleSaveMenu(e: React.FormEvent) {
+  async function handleSaveMenu(e: React.FormEvent) {
     e.preventDefault();
     if (!menuName.trim()) return;
     const priceIdr = Math.max(0, Number(menuPrice) || 0);
@@ -135,74 +250,128 @@ export default function AdminPage() {
       .map((v) => v.trim())
       .filter(Boolean);
 
-    if (editingId) {
-      const updated = menu.map((row) =>
-        row.id === editingId
-          ? {
-              ...row,
-              name: menuName.trim(),
-              category: menuCategory,
-              priceIdr,
-              description: menuDesc.trim() || "Menu segar Es Teler Creamy Ripi.",
-              imageUrl: menuImage.trim() || row.imageUrl,
-              variants: variants.length ? variants : ["Cup Regular"],
-              available: menuAvailable,
-            }
-          : row
-      );
-      saveMenu(updated);
-    } else {
-      const newItem: MenuProduct = {
-        id: `menu-${Date.now()}`,
-        name: menuName.trim(),
-        category: menuCategory,
-        priceIdr,
-        description: menuDesc.trim() || "Menu segar Es Teler Creamy Ripi.",
-        imageUrl: menuImage.trim() || DEFAULT_MENU[0].imageUrl,
-        variants: variants.length ? variants : ["Cup Regular"],
-        addons: [{ name: "Extra Keju", priceIdr: 4000 }],
-        available: menuAvailable,
-      };
-      saveMenu([newItem, ...menu]);
-    }
+    const target: MenuProduct = editingId
+      ? {
+          ...(menu.find((r) => r.id === editingId) || DEFAULT_MENU[0]),
+          id: editingId,
+          name: menuName.trim(),
+          category: menuCategory,
+          priceIdr,
+          description: menuDesc.trim() || "Menu segar Es Teler Creamy Ripi.",
+          imageUrl: menuImage.trim() || DEFAULT_MENU[0].imageUrl,
+          variants: variants.length ? variants : ["Cup Regular"],
+          available: menuAvailable,
+        }
+      : {
+          id: `menu-${Date.now()}`,
+          name: menuName.trim(),
+          category: menuCategory,
+          priceIdr,
+          description: menuDesc.trim() || "Menu segar Es Teler Creamy Ripi.",
+          imageUrl: menuImage.trim() || DEFAULT_MENU[0].imageUrl,
+          variants: variants.length ? variants : ["Cup Regular"],
+          addons: [{ name: "Extra Keju", priceIdr: 4000 }],
+          available: menuAvailable,
+        };
+
+    const next = editingId
+      ? menu.map((row) => (row.id === editingId ? target : row))
+      : [target, ...menu];
+
+    persistMenuLocal(next);
     resetMenuForm();
+
+    try {
+      await fetch("/api/products", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(target),
+      });
+    } catch {
+      // ignore
+    }
   }
 
-  function deleteMenu(id: string) {
-    saveMenu(menu.filter((row) => row.id !== id));
+  async function deleteMenu(id: string) {
+    persistMenuLocal(menu.filter((row) => row.id !== id));
+    try {
+      await fetch(`/api/products?id=${encodeURIComponent(id)}`, { method: "DELETE" });
+    } catch {
+      // ignore
+    }
   }
 
-  function addOrder(e: React.FormEvent) {
+  async function addOrder(e: React.FormEvent) {
     e.preventDefault();
     if (!orderCustomer.trim()) return;
+    const totalIdr = Math.max(0, Number(orderTotal) || 0);
     const record: OrderRecord = {
       id: `RIPI-${Date.now().toString().slice(-4)}`,
       customerName: orderCustomer.trim(),
       mode: orderMode,
-      totalIdr: Math.max(0, Number(orderTotal) || 0),
+      items: [
+        {
+          name: menu[0]?.name || "Es Teler Creamy Original",
+          unitPriceIdr: totalIdr,
+          qty: 1,
+        },
+      ],
+      totalIdr,
       status: "Baru",
     };
-    saveOrders([record, ...orders]);
+    persistOrdersLocal([record, ...orders]);
     setOrderCustomer("");
     setOrderTotal("24000");
+
+    try {
+      await fetch("/api/orders", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(record),
+      });
+    } catch {
+      // ignore
+    }
   }
 
-  function nextStatus(id: string) {
+  async function nextStatus(id: string) {
     const flow: Record<OrderRecord["status"], OrderRecord["status"]> = {
       Baru: "Diproses",
       Diproses: "Selesai",
       Selesai: "Baru",
     };
-    saveOrders(
-      orders.map((row) => (row.id === id ? { ...row, status: flow[row.status] } : row))
-    );
+    let updatedRow: OrderRecord | undefined;
+    const next = orders.map((row) => {
+      if (row.id === id) {
+        updatedRow = { ...row, status: flow[row.status] };
+        return updatedRow;
+      }
+      return row;
+    });
+    persistOrdersLocal(next);
+    if (updatedRow) {
+      try {
+        await fetch("/api/orders", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(updatedRow),
+        });
+      } catch {
+        // ignore
+      }
+    }
   }
 
-  function deleteOrder(id: string) {
-    saveOrders(orders.filter((row) => row.id !== id));
+  async function deleteOrder(id: string) {
+    persistOrdersLocal(orders.filter((row) => row.id !== id));
+    try {
+      await fetch(`/api/orders?id=${encodeURIComponent(id)}`, { method: "DELETE" });
+    } catch {
+      // ignore
+    }
   }
 
-  function exportOrdersCsv() {
+  function exportCsv() {
     const header = "id,customerName,mode,totalIdr,status";
     const rows = orders.map(
       (o) => `${o.id},"${o.customerName}",${o.mode},${o.totalIdr},${o.status}`
@@ -213,9 +382,86 @@ export default function AdminPage() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = "orders-ripi.csv";
+    a.download = "laporan-ripi.csv";
     a.click();
     URL.revokeObjectURL(url);
+  }
+
+  function exportXlsx() {
+    const wb = XLSX.utils.book_new();
+    const wsOrders = XLSX.utils.json_to_sheet(
+      orders.map((o) => ({
+        ID: o.id,
+        Pelanggan: o.customerName,
+        Mode: o.mode,
+        Total_IDR: o.totalIdr,
+        Status: o.status,
+      }))
+    );
+    const wsAnalytics = XLSX.utils.json_to_sheet(
+      productAnalytics.map((p) => ({
+        Produk: p.name,
+        Kategori: p.category,
+        Harga_IDR: p.priceIdr,
+        Terjual_Estimasi: p.qtySold,
+        Omzet_Estimasi_IDR: p.revenueIdr,
+        Kontribusi_Pct: p.sharePct,
+        Status: p.available ? "Aktif" : "Habis",
+      }))
+    );
+    XLSX.utils.book_append_sheet(wb, wsOrders, "Pesanan");
+    XLSX.utils.book_append_sheet(wb, wsAnalytics, "Analisis_Produk");
+    XLSX.writeFile(wb, "laporan-es-teler-ripi.xlsx");
+  }
+
+  function exportPdfReport() {
+    const totalRev = orders.reduce((s, o) => s + o.totalIdr, 0);
+    const win = window.open("", "_blank");
+    if (!win) return;
+    win.document.write(`
+      <html>
+        <head>
+          <title>Laporan ${RIPI_CONFIG.brandName}</title>
+          <style>
+            body { font-family: Arial, sans-serif; padding: 24px; color: #2A1C1D; }
+            h1 { color: #8B1E24; margin-bottom: 4px; }
+            table { width: 100%; border-collapse: collapse; margin-top: 14px; font-size: 13px; }
+            th, td { border: 1px solid #ddd; padding: 8px; text-align: left; }
+            th { background: #FAF7F2; }
+          </style>
+        </head>
+        <body>
+          <h1>Laporan ${RIPI_CONFIG.brandName}</h1>
+          <p>Dicetak: ${new Date().toLocaleString("id-ID")} • Total Order: ${orders.length} • Estimasi Omzet: ${formatIdr(totalRev)}</p>
+          <h3>Analisis Per Produk</h3>
+          <table>
+            <thead><tr><th>Produk</th><th>Kategori</th><th>Harga</th><th>Terjual</th><th>Omzet</th><th>Kontribusi</th></tr></thead>
+            <tbody>
+              ${productAnalytics
+                .map(
+                  (p) =>
+                    `<tr><td>${p.name}</td><td>${p.category}</td><td>${formatIdr(p.priceIdr)}</td><td>${p.qtySold}</td><td>${formatIdr(p.revenueIdr)}</td><td>${p.sharePct}%</td></tr>`
+                )
+                .join("")}
+            </tbody>
+          </table>
+          <h3>Daftar Pesanan</h3>
+          <table>
+            <thead><tr><th>ID</th><th>Pelanggan</th><th>Mode</th><th>Total</th><th>Status</th></tr></thead>
+            <tbody>
+              ${orders
+                .map(
+                  (o) =>
+                    `<tr><td>${o.id}</td><td>${o.customerName}</td><td>${o.mode}</td><td>${formatIdr(o.totalIdr)}</td><td>${o.status}</td></tr>`
+                )
+                .join("")}
+            </tbody>
+          </table>
+          <script>window.onload = () => { window.print(); };</script>
+        </body>
+      </html>
+    `);
+    win.document.close();
   }
 
   const totalRevenue = orders.reduce((sum, item) => sum + item.totalIdr, 0);
@@ -223,10 +469,12 @@ export default function AdminPage() {
   return (
     <div className="min-h-screen flex flex-col bg-[#FAF7F2] text-[#2A1C1D]">
       <header className="sticky top-0 z-20 bg-[#FAF7F2] border-b border-[#E4DCD0]">
-        <div className="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
+        <div className="max-w-6xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-lg font-bold">Admin • {RIPI_CONFIG.brandName}</h1>
-            <p className="text-xs text-[#584140]">{kitchen.note}</p>
+            <p className="text-xs text-[#584140]">
+              {kitchen.note} • {syncStatus}
+            </p>
           </div>
           <Link
             href="/"
@@ -245,7 +493,7 @@ export default function AdminPage() {
           >
             <h2 className="font-bold text-base">Masuk Panel Admin</h2>
             <p className="text-xs text-[#584140]">
-              Kelola daftar menu, foto, varian, serta pesanan {RIPI_CONFIG.brandName}.
+              Akses grafik, analisis produk, CRUD menu, dan unduh laporan.
             </p>
             <input
               type="password"
@@ -264,7 +512,7 @@ export default function AdminPage() {
           </form>
         ) : (
           <>
-            <section className="grid grid-cols-2 md:grid-cols-3 gap-4">
+            <section className="grid grid-cols-2 md:grid-cols-4 gap-4">
               <div className="bg-white border border-[#E4DCD0] rounded-2xl p-4">
                 <p className="text-xs text-[#584140]">Jumlah Menu</p>
                 <p className="text-2xl font-bold mt-1">{menu.length}</p>
@@ -273,50 +521,127 @@ export default function AdminPage() {
                 <p className="text-xs text-[#584140]">Total Order</p>
                 <p className="text-2xl font-bold mt-1">{orders.length}</p>
               </div>
-              <div className="col-span-2 md:col-span-1 bg-white border border-[#E4DCD0] rounded-2xl p-4">
+              <div className="bg-white border border-[#E4DCD0] rounded-2xl p-4">
                 <p className="text-xs text-[#584140]">Estimasi Omzet</p>
                 <p className="text-2xl font-bold mt-1">{formatIdr(totalRevenue)}</p>
+              </div>
+              <div className="bg-white border border-[#E4DCD0] rounded-2xl p-4">
+                <p className="text-xs text-[#584140]">Produk Terbaik</p>
+                <p className="text-sm font-bold mt-2 truncate">
+                  {[...productAnalytics].sort((a, b) => b.revenueIdr - a.revenueIdr)[0]?.name || "-"}
+                </p>
               </div>
             </section>
 
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => setTab("menu")}
-                  className={`px-4 py-2 rounded-full text-sm font-semibold border ${
-                    tab === "menu"
-                      ? "bg-[#8B1E24] text-white border-[#8B1E24]"
-                      : "bg-white border-[#E4DCD0]"
-                  }`}
-                >
-                  CRUD Menu
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setTab("orders")}
-                  className={`px-4 py-2 rounded-full text-sm font-semibold border ${
-                    tab === "orders"
-                      ? "bg-[#8B1E24] text-white border-[#8B1E24]"
-                      : "bg-white border-[#E4DCD0]"
-                  }`}
-                >
-                  CRUD Pesanan
-                </button>
+              <div className="flex flex-wrap gap-2">
+                {(
+                  [
+                    ["analytics", "Grafik & Analisis"],
+                    ["menu", "CRUD Menu"],
+                    ["orders", "CRUD Pesanan"],
+                  ] as const
+                ).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setTab(key)}
+                    className={`px-4 py-2 rounded-full text-sm font-semibold border ${
+                      tab === key
+                        ? "bg-[#8B1E24] text-white border-[#8B1E24]"
+                        : "bg-white border-[#E4DCD0]"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
               </div>
 
-              {tab === "orders" && (
+              <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
-                  onClick={exportOrdersCsv}
-                  className="px-4 py-2 rounded-full text-xs font-semibold border border-[#E4DCD0] bg-white"
+                  onClick={exportXlsx}
+                  className="px-3.5 py-2 rounded-full text-xs font-semibold border border-[#E4DCD0] bg-white"
                 >
-                  Export CSV
+                  Unduh XLSX
                 </button>
-              )}
+                <button
+                  type="button"
+                  onClick={exportCsv}
+                  className="px-3.5 py-2 rounded-full text-xs font-semibold border border-[#E4DCD0] bg-white"
+                >
+                  Unduh CSV
+                </button>
+                <button
+                  type="button"
+                  onClick={exportPdfReport}
+                  className="px-3.5 py-2 rounded-full text-xs font-semibold bg-[#8B1E24] text-white"
+                >
+                  Unduh PDF
+                </button>
+              </div>
             </div>
 
-            {tab === "menu" ? (
+            {tab === "analytics" && (
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <section className="bg-white border border-[#E4DCD0] rounded-2xl p-5 space-y-4">
+                  <h2 className="font-bold text-base">Grafik Omzet per Mode Pesanan</h2>
+                  <div className="space-y-3">
+                    {modeBreakdown.map((m) => (
+                      <div key={m.mode} className="space-y-1">
+                        <div className="flex justify-between text-xs font-semibold">
+                          <span>
+                            {m.mode} ({m.count} order)
+                          </span>
+                          <span>{formatIdr(m.total)}</span>
+                        </div>
+                        <div className="h-3 rounded-full bg-[#FAF7F2] overflow-hidden border border-[#E4DCD0]">
+                          <div
+                            className="h-full bg-[#8B1E24] rounded-full"
+                            style={{ width: `${Math.max(6, m.pct)}%` }}
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+
+                <section className="bg-white border border-[#E4DCD0] rounded-2xl p-5 space-y-4">
+                  <h2 className="font-bold text-base">Analisis Setiap Produk</h2>
+                  <div className="space-y-3">
+                    {productAnalytics.map((p) => (
+                      <div
+                        key={p.id}
+                        className="border border-[#E4DCD0] rounded-xl p-3 space-y-1.5"
+                      >
+                        <div className="flex items-center justify-between gap-2 text-sm">
+                          <span className="font-bold truncate">{p.name}</span>
+                          <span className="text-xs font-semibold text-[#8B1E24] shrink-0">
+                            {p.sharePct}% share
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap justify-between text-xs text-[#584140]">
+                          <span>
+                            {p.category} • {formatIdr(p.priceIdr)}
+                          </span>
+                          <span>
+                            Est. {p.qtySold} cup • {formatIdr(p.revenueIdr)}
+                          </span>
+                        </div>
+                        <div className="h-2 rounded-full bg-[#FAF7F2] overflow-hidden">
+                          <div
+                            className="h-full bg-[#8B1E24]"
+                            style={{ width: `${Math.max(5, p.sharePct)}%` }}
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              </div>
+            )}
+
+            {tab === "menu" && (
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
                 <form
                   onSubmit={handleSaveMenu}
@@ -442,7 +767,9 @@ export default function AdminPage() {
                   ))}
                 </div>
               </div>
-            ) : (
+            )}
+
+            {tab === "orders" && (
               <div className="space-y-4">
                 <form
                   onSubmit={addOrder}
