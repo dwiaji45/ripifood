@@ -5,18 +5,21 @@ import Link from "next/link";
 import {
   buildRipiWhatsAppCheckout,
   DEFAULT_MENU,
+  DEFAULT_SETTINGS,
   formatIdr,
   getKitchenStatusWib,
-  RIPI_CONFIG,
   type CheckoutItem,
   type FulfillmentMode,
   type MenuProduct,
+  type StoreSettings,
 } from "../lib/whatsapp-checkout";
 
 const MENU_STORAGE_KEY = "ripi_menu_v1";
+const SETTINGS_STORAGE_KEY = "ripi_settings_v1";
 
 export default function StorefrontPage() {
   const [menu, setMenu] = useState<MenuProduct[]>(DEFAULT_MENU);
+  const [settings, setSettings] = useState<StoreSettings>(DEFAULT_SETTINGS);
   const [category, setCategory] = useState<string>("Semua");
   const [query, setQuery] = useState("");
   const [mode, setMode] = useState<FulfillmentMode>("Pickup");
@@ -26,33 +29,37 @@ export default function StorefrontPage() {
 
   const [selectedVariant, setSelectedVariant] = useState<Record<string, string>>({});
   const [selectedAddons, setSelectedAddons] = useState<Record<string, string[]>>({});
-
-  const [cart, setCart] = useState<CheckoutItem[]>([
-    {
-      productId: "es-teler-original",
-      name: "Es Teler Creamy Original",
-      variant: "Cup Regular",
-      addons: ["Extra Keju"],
-      unitPriceIdr: 22000,
-      qty: 1,
-    },
-  ]);
+  const [cart, setCart] = useState<CheckoutItem[]>([]);
 
   useEffect(() => {
     try {
-      const saved = localStorage.getItem(MENU_STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved) as MenuProduct[];
+      const savedMenu = localStorage.getItem(MENU_STORAGE_KEY);
+      if (savedMenu) {
+        const parsed = JSON.parse(savedMenu) as MenuProduct[];
         if (Array.isArray(parsed) && parsed.length > 0) {
           setMenu(parsed);
         }
       }
+      const savedSettings = localStorage.getItem(SETTINGS_STORAGE_KEY);
+      if (savedSettings) {
+        setSettings({ ...DEFAULT_SETTINGS, ...JSON.parse(savedSettings) });
+      }
     } catch {
-      // fallback ke DEFAULT_MENU
+      // fallback ke default
     }
   }, []);
 
-  const kitchen = useMemo(() => getKitchenStatusWib(), []);
+  const kitchen = useMemo(
+    () =>
+      getKitchenStatusWib(
+        new Date(),
+        settings.hoursLabel,
+        settings.openHourWib,
+        settings.closeHourWib
+      ),
+    [settings.hoursLabel, settings.openHourWib, settings.closeHourWib]
+  );
+
   const categories = ["Semua", "Best Seller", "Signature", "Bundle"];
 
   const filteredMenu = useMemo(() => {
@@ -132,32 +139,62 @@ export default function StorefrontPage() {
     setCart((prev) => prev.filter((_, idx) => idx !== index));
   }
 
+  const totalQty = cart.reduce((sum, i) => sum + i.qty, 0);
+
   const checkout = buildRipiWhatsAppCheckout({
     orderCode: `RIPI-${Date.now().toString().slice(-5)}`,
     customerName: customerName || "Pelanggan",
     customerPhone,
     fulfillmentMode: mode,
     items: cart,
-    packagingFeeIdr: cart.length > 0 ? 2000 : 0,
-    deliveryFeeIdr: mode === "Delivery" ? 10000 : 0,
+    packagingFeeIdr: cart.length > 0 ? settings.packagingFeeIdr : 0,
+    deliveryFeeIdr: cart.length > 0 && mode === "Delivery" ? settings.deliveryFeeIdr : 0,
     notes,
+    settings,
   });
-
-  const totalQty = cart.reduce((sum, i) => sum + i.qty, 0);
 
   return (
     <div className="min-h-screen flex flex-col bg-[#FAF7F2] text-[#2A1C1D]">
       <header className="sticky top-0 z-20 bg-[#FAF7F2]/95 backdrop-blur border-b border-[#E4DCD0]">
         <div className="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
-          <div className="min-w-0">
-            <h1 className="text-lg font-bold truncate">{RIPI_CONFIG.brandName}</h1>
-            <p className="text-xs text-[#584140] truncate">{kitchen.note}</p>
+          <div className="flex items-center gap-3 min-w-0">
+            {settings.logoUrl ? (
+              <img
+                src={settings.logoUrl}
+                alt={settings.brandName}
+                className="w-10 h-10 rounded-xl object-cover border border-[#E4DCD0] shrink-0"
+              />
+            ) : null}
+            <div className="min-w-0">
+              <h1 className="text-lg font-bold truncate">{settings.brandName}</h1>
+              <p className="text-xs text-[#584140] truncate">{kitchen.note}</p>
+            </div>
           </div>
+
           <a
             href="#checkout"
-            className="shrink-0 whitespace-nowrap text-xs font-semibold px-4 py-2.5 rounded-full bg-[#8B1E24] text-white shadow-sm"
+            aria-label="Keranjang belanja"
+            className="relative shrink-0 w-11 h-11 rounded-full bg-[#8B1E24] text-white flex items-center justify-center shadow-sm"
           >
-            Keranjang ({totalQty}) • {formatIdr(checkout.totalIdr)}
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              className="w-5 h-5"
+              fill="none"
+              viewBox="0 0 24 24"
+              stroke="currentColor"
+              strokeWidth={2}
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-2.293 2.293c-.63.63-.184 1.707.707 1.707H17m0 0a2 2 0 100 4 2 2 0 000-4zm-8 2a2 2 0 11-4 0 2 2 0 014 0z"
+              />
+            </svg>
+            {totalQty > 0 && (
+              <span className="absolute -top-1 -right-1 min-w-[20px] h-5 px-1 rounded-full bg-[#2A1C1D] text-white text-[11px] font-bold flex items-center justify-center border-2 border-[#FAF7F2]">
+                {totalQty}
+              </span>
+            )}
           </a>
         </div>
       </header>
@@ -166,7 +203,7 @@ export default function StorefrontPage() {
         <section className="rounded-3xl bg-[#8B1E24] text-white p-6 md:p-8 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
           <div className="space-y-1.5 max-w-xl">
             <span className="inline-block text-xs uppercase tracking-wider px-3 py-1 rounded-full bg-white/15">
-              {RIPI_CONFIG.hoursLabel}
+              {settings.hoursLabel}
             </span>
             <h2 className="text-2xl md:text-3xl font-bold">
               Segarnya Es Teler Creamy, Langsung Checkout WA
@@ -316,7 +353,8 @@ export default function StorefrontPage() {
               Ringkasan Checkout ({checkout.effectiveMode})
             </h2>
             <span className="text-xs text-[#584140]">
-              Kemasan Rp 2.000 • Ongkir {mode === "Delivery" ? "Rp 10.000" : "Rp 0"}
+              Kemasan {formatIdr(settings.packagingFeeIdr)} • Ongkir{" "}
+              {mode === "Delivery" ? formatIdr(settings.deliveryFeeIdr) : "Rp 0"}
             </span>
           </div>
 
@@ -397,21 +435,31 @@ export default function StorefrontPage() {
             <span>{formatIdr(checkout.totalIdr)}</span>
           </div>
 
-          <a
-            href={checkout.url}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="block text-center w-full py-3 rounded-full bg-[#8B1E24] text-white font-semibold text-sm"
-          >
-            Pesan via WhatsApp ({RIPI_CONFIG.whatsappRaw})
-          </a>
+          {cart.length > 0 ? (
+            <a
+              href={checkout.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="block text-center w-full py-3 rounded-full bg-[#8B1E24] text-white font-semibold text-sm"
+            >
+              Pesan via WhatsApp
+            </a>
+          ) : (
+            <button
+              type="button"
+              disabled
+              className="w-full py-3 rounded-full bg-[#8B1E24]/40 text-white font-semibold text-sm cursor-not-allowed"
+            >
+              Pesan via WhatsApp
+            </button>
+          )}
         </section>
       </main>
 
       <footer className="border-t border-[#E4DCD0] bg-white/70">
         <div className="max-w-6xl mx-auto px-4 py-4 flex flex-wrap items-center justify-between gap-2 text-xs text-[#584140]">
           <span>
-            {RIPI_CONFIG.brandName} • {RIPI_CONFIG.hoursLabel}
+            {settings.brandName} • {settings.hoursLabel}
           </span>
           <Link href="/admin" className="underline hover:text-[#8B1E24]">
             Kelola Toko (Admin)
