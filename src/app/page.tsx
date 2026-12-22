@@ -20,13 +20,18 @@ const MAPS_URL = "https://maps.app.goo.gl/kpNyJjhpeqZUyPpn7?g_st=ac";
 
 function getVariantExtra(item: MenuProduct, variant: string): number {
   const v = variant.toLowerCase();
-  if (v.includes("jumbo")) {
-    return item.priceIdr === 18000 ? 7000 : 5000;
+  if (!v.includes("jumbo")) return 0;
+  if (typeof item.jumboPriceIdr === "number" && item.jumboPriceIdr > item.priceIdr) {
+    return item.jumboPriceIdr - item.priceIdr;
   }
-  return 0;
+  return item.priceIdr === 18000 ? 7000 : 5000;
 }
 
-function getUnitPrice(item: MenuProduct, variant: string, addons: string[]): number {
+function getUnitPrice(
+  item: MenuProduct,
+  variant: string,
+  addons: string[]
+): number {
   const addonTotal = addons.reduce((sum, name) => {
     const found = item.addons.find((a) => a.name === name);
     return sum + (found ? found.priceIdr : 0);
@@ -42,10 +47,16 @@ export default function StorefrontPage() {
   const [mode, setMode] = useState<FulfillmentMode>("Pickup");
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
+  const [address, setAddress] = useState("");
   const [notes, setNotes] = useState("");
+  const [formError, setFormError] = useState("");
 
-  const [selectedVariant, setSelectedVariant] = useState<Record<string, string>>({});
-  const [selectedAddons, setSelectedAddons] = useState<Record<string, string[]>>({});
+  const [selectedVariant, setSelectedVariant] = useState<Record<string, string>>(
+    {}
+  );
+  const [selectedAddons, setSelectedAddons] = useState<Record<string, string[]>>(
+    {}
+  );
   const [cart, setCart] = useState<CheckoutItem[]>([]);
 
   useEffect(() => {
@@ -64,6 +75,41 @@ export default function StorefrontPage() {
     } catch {
       // fallback ke default
     }
+
+    (async () => {
+      try {
+        const res = await fetch("/api/products");
+        const json = await res.json();
+        if (
+          json?.source === "supabase" &&
+          Array.isArray(json.data) &&
+          json.data.length > 0
+        ) {
+          const mapped: MenuProduct[] = json.data.map(
+            (r: Record<string, unknown>) => ({
+              id: String(r.id),
+              name: String(r.name),
+              category:
+                (r.category as MenuProduct["category"]) || "Best Seller",
+              description: String(r.description || ""),
+              priceIdr: Number(r.price_idr || 0),
+              imageUrl: String(r.image_url || DEFAULT_MENU[0].imageUrl),
+              variants: Array.isArray(r.variants)
+                ? (r.variants as string[])
+                : ["Cup Regular"],
+              addons: Array.isArray(r.addons)
+                ? (r.addons as MenuProduct["addons"])
+                : [],
+              available: Boolean(r.available ?? true),
+            })
+          );
+          setMenu(mapped);
+          localStorage.setItem(MENU_STORAGE_KEY, JSON.stringify(mapped));
+        }
+      } catch {
+        // tetap pakai data lokal
+      }
+    })();
   }, []);
 
   const kitchen = useMemo(
@@ -106,6 +152,7 @@ export default function StorefrontPage() {
   }
 
   function addItem(item: MenuProduct) {
+    setFormError("");
     const variant = selectedVariant[item.id] || item.variants[0] || "Standard";
     const chosenAddons = selectedAddons[item.id] || [];
     const unitPriceIdr = getUnitPrice(item, variant, chosenAddons);
@@ -157,13 +204,34 @@ export default function StorefrontPage() {
     orderCode: `RIPI-${Date.now().toString().slice(-5)}`,
     customerName: customerName || "Pelanggan",
     customerPhone,
+    address,
     fulfillmentMode: mode,
     items: cart,
     packagingFeeIdr: cart.length > 0 ? settings.packagingFeeIdr : 0,
-    deliveryFeeIdr: cart.length > 0 && mode === "Delivery" ? settings.deliveryFeeIdr : 0,
+    deliveryFeeIdr:
+      cart.length > 0 && mode === "Delivery" ? settings.deliveryFeeIdr : 0,
     notes,
     settings,
   });
+
+  function handleWhatsAppClick(e: React.MouseEvent<HTMLAnchorElement>) {
+    if (cart.length === 0) {
+      e.preventDefault();
+      setFormError("Pilih minimal 1 menu dulu sebelum pesan.");
+      return;
+    }
+    if (!customerName.trim()) {
+      e.preventDefault();
+      setFormError("Isi nama pemesan terlebih dahulu.");
+      return;
+    }
+    if (mode === "Delivery" && !address.trim()) {
+      e.preventDefault();
+      setFormError("Isi alamat atau patokan untuk pesanan Delivery.");
+      return;
+    }
+    setFormError("");
+  }
 
   const waContactUrl = `https://wa.me/${normalizeWaMe(settings.whatsappRaw)}`;
 
@@ -180,7 +248,9 @@ export default function StorefrontPage() {
               />
             ) : null}
             <div className="min-w-0">
-              <h1 className="text-lg font-bold truncate">{settings.brandName}</h1>
+              <h1 className="text-base sm:text-lg font-bold truncate">
+                {settings.brandName}
+              </h1>
               <p className="text-xs text-[#584140] truncate">{kitchen.note}</p>
             </div>
           </div>
@@ -219,28 +289,34 @@ export default function StorefrontPage() {
             <span className="inline-block text-xs uppercase tracking-wider px-3 py-1 rounded-full bg-white/15">
               {settings.hoursLabel}
             </span>
-            <h2 className="text-2xl md:text-3xl font-bold">
+            <h2 className="text-2xl md:text-3xl font-bold leading-tight">
               Segarnya Es Teler Creamy, Langsung Checkout WA
             </h2>
             <p className="text-sm text-white/90">
-              Pilih ukuran cup, tambah topping favorit, lalu kirim pesanan otomatis ke dapur.
+              Pilih ukuran cup, tambah topping favorit, lalu kirim pesanan otomatis
+              ke dapur.
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
-            {(["Pickup", "Delivery", "Pre-Order"] as FulfillmentMode[]).map((m) => (
-              <button
-                key={m}
-                type="button"
-                onClick={() => setMode(m)}
-                className={`px-4 py-2 rounded-full text-sm font-semibold border transition ${
-                  mode === m
-                    ? "bg-white text-[#8B1E24] border-white"
-                    : "bg-transparent text-white border-white/40"
-                }`}
-              >
-                {m}
-              </button>
-            ))}
+            {(["Pickup", "Delivery", "Pre-Order"] as FulfillmentMode[]).map(
+              (m) => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => {
+                    setMode(m);
+                    setFormError("");
+                  }}
+                  className={`px-4 py-2 rounded-full text-sm font-semibold border transition ${
+                    mode === m
+                      ? "bg-white text-[#8B1E24] border-white"
+                      : "bg-transparent text-white border-white/40"
+                  }`}
+                >
+                  {m}
+                </button>
+              )
+            )}
           </div>
         </section>
 
@@ -251,7 +327,7 @@ export default function StorefrontPage() {
                 key={cat}
                 type="button"
                 onClick={() => setCategory(cat)}
-                className={`px-4 py-1.5 rounded-full text-sm border ${
+                className={`px-4 py-1.5 rounded-full text-sm border transition ${
                   category === cat
                     ? "bg-[#8B1E24] text-white border-[#8B1E24]"
                     : "bg-white text-[#2A1C1D] border-[#E4DCD0]"
@@ -272,7 +348,8 @@ export default function StorefrontPage() {
 
         <section className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
           {filteredMenu.map((item) => {
-            const activeVariant = selectedVariant[item.id] || item.variants[0] || "Standard";
+            const activeVariant =
+              selectedVariant[item.id] || item.variants[0] || "Standard";
             const activeAddons = selectedAddons[item.id] || [];
             const displayPrice = getUnitPrice(item, activeVariant, activeAddons);
 
@@ -298,7 +375,9 @@ export default function StorefrontPage() {
                     </div>
                     <div>
                       <h3 className="text-base font-bold">{item.name}</h3>
-                      <p className="text-xs text-[#584140] mt-1">{item.description}</p>
+                      <p className="text-xs text-[#584140] mt-1 leading-relaxed">
+                        {item.description}
+                      </p>
                     </div>
 
                     {item.variants.length > 0 && (
@@ -310,9 +389,12 @@ export default function StorefrontPage() {
                               key={v}
                               type="button"
                               onClick={() =>
-                                setSelectedVariant((prev) => ({ ...prev, [item.id]: v }))
+                                setSelectedVariant((prev) => ({
+                                  ...prev,
+                                  [item.id]: v,
+                                }))
                               }
-                              className={`text-xs px-2.5 py-1 rounded-full border ${
+                              className={`text-xs px-2.5 py-1 rounded-full border transition ${
                                 activeVariant === v
                                   ? "bg-[#2A1C1D] text-white border-[#2A1C1D]"
                                   : "bg-[#FAF7F2] text-[#2A1C1D] border-[#E4DCD0]"
@@ -335,7 +417,7 @@ export default function StorefrontPage() {
                               key={addon.name}
                               type="button"
                               onClick={() => toggleAddon(item.id, addon.name)}
-                              className={`text-xs px-2.5 py-1 rounded-full border ${
+                              className={`text-xs px-2.5 py-1 rounded-full border transition ${
                                 checked
                                   ? "bg-[#8B1E24]/10 text-[#8B1E24] border-[#8B1E24] font-semibold"
                                   : "bg-white text-[#584140] border-[#E4DCD0]"
@@ -354,7 +436,7 @@ export default function StorefrontPage() {
                   <button
                     type="button"
                     onClick={() => addItem(item)}
-                    className="w-full py-2.5 rounded-full bg-[#8B1E24] text-white text-sm font-semibold"
+                    className="w-full py-2.5 rounded-full bg-[#8B1E24] text-white text-sm font-semibold hover:bg-[#73181D] transition"
                   >
                     Tambah ke Keranjang
                   </button>
@@ -372,10 +454,23 @@ export default function StorefrontPage() {
             <h2 className="font-bold text-lg">
               Ringkasan Checkout ({checkout.effectiveMode})
             </h2>
-            <span className="text-xs text-[#584140]">
-              Kemasan {formatIdr(settings.packagingFeeIdr)} • Ongkir{" "}
-              {mode === "Delivery" ? formatIdr(settings.deliveryFeeIdr) : "Rp 0"}
-            </span>
+            <div className="flex items-center gap-3 text-xs text-[#584140]">
+              <span>
+                Kemasan {formatIdr(settings.packagingFeeIdr)} • Ongkir{" "}
+                {mode === "Delivery"
+                  ? formatIdr(settings.deliveryFeeIdr)
+                  : "Rp 0"}
+              </span>
+              {cart.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setCart([])}
+                  className="underline text-[#8B1E24] font-semibold"
+                >
+                  Kosongkan
+                </button>
+              )}
+            </div>
           </div>
 
           {cart.length === 0 ? (
@@ -392,8 +487,10 @@ export default function StorefrontPage() {
                   <div>
                     <p className="font-semibold">{row.name}</p>
                     <p className="text-xs text-[#584140]">
-                      {[row.variant, ...(row.addons || [])].filter(Boolean).join(" • ")} •{" "}
-                      {formatIdr(row.unitPriceIdr)}/cup
+                      {[row.variant, ...(row.addons || [])]
+                        .filter(Boolean)
+                        .join(" • ")}{" "}
+                      • {formatIdr(row.unitPriceIdr)}/cup
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
@@ -404,7 +501,9 @@ export default function StorefrontPage() {
                     >
                       -
                     </button>
-                    <span className="w-6 text-center font-semibold">{row.qty}</span>
+                    <span className="w-6 text-center font-semibold">
+                      {row.qty}
+                    </span>
                     <button
                       type="button"
                       onClick={() => updateQty(idx, 1)}
@@ -428,9 +527,12 @@ export default function StorefrontPage() {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <input
               type="text"
-              placeholder="Nama pemesan"
+              placeholder="Nama pemesan *"
               value={customerName}
-              onChange={(e) => setCustomerName(e.target.value)}
+              onChange={(e) => {
+                setCustomerName(e.target.value);
+                setFormError("");
+              }}
               className="w-full rounded-xl border border-[#E4DCD0] px-3 py-2.5 text-sm"
             />
             <input
@@ -442,13 +544,30 @@ export default function StorefrontPage() {
             />
           </div>
 
+          {mode === "Delivery" && (
+            <input
+              type="text"
+              placeholder="Alamat lengkap / patokan pengantaran *"
+              value={address}
+              onChange={(e) => {
+                setAddress(e.target.value);
+                setFormError("");
+              }}
+              className="w-full rounded-xl border border-[#E4DCD0] px-3 py-2.5 text-sm"
+            />
+          )}
+
           <textarea
             rows={2}
-            placeholder="Catatan pesanan (mis. es dipisah, patokan rumah)"
+            placeholder="Catatan pesanan (mis. es dipisah, tingkat manis)"
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
             className="w-full rounded-xl border border-[#E4DCD0] px-3 py-2.5 text-sm"
           />
+
+          {formError && (
+            <p className="text-xs text-[#8B1E24] font-semibold">{formError}</p>
+          )}
 
           <div className="text-sm flex justify-between font-bold border-t border-[#E4DCD0] pt-3">
             <span>Total</span>
@@ -460,7 +579,8 @@ export default function StorefrontPage() {
               href={checkout.url}
               target="_blank"
               rel="noopener noreferrer"
-              className="block text-center w-full py-3 rounded-full bg-[#8B1E24] text-white font-semibold text-sm"
+              onClick={handleWhatsAppClick}
+              className="block text-center w-full py-3 rounded-full bg-[#8B1E24] text-white font-semibold text-sm hover:bg-[#73181D] transition"
             >
               Pesan via WhatsApp
             </a>
