@@ -19,6 +19,10 @@ const SETTINGS_STORAGE_KEY = "ripi_settings_v1";
 const MAPS_URL = "https://maps.app.goo.gl/kpNyJjhpeqZUyPpn7?g_st=ac";
 
 function getVariantExtra(item: MenuProduct, variant: string): number {
+  const match = variant.match(/\(\+?\s*Rp\s*([\d.]+)\)/i);
+  if (match) {
+    return Number(match[1].replace(/\./g, "")) || 0;
+  }
   const v = variant.toLowerCase();
   if (!v.includes("jumbo")) return 0;
   if (typeof item.jumboPriceIdr === "number" && item.jumboPriceIdr > item.priceIdr) {
@@ -51,12 +55,8 @@ export default function StorefrontPage() {
   const [notes, setNotes] = useState("");
   const [formError, setFormError] = useState("");
 
-  const [selectedVariant, setSelectedVariant] = useState<Record<string, string>>(
-    {}
-  );
-  const [selectedAddons, setSelectedAddons] = useState<Record<string, string[]>>(
-    {}
-  );
+  const [selectedVariant, setSelectedVariant] = useState<Record<string, string>>({});
+  const [selectedAddons, setSelectedAddons] = useState<Record<string, string[]>>({});
   const [cart, setCart] = useState<CheckoutItem[]>([]);
 
   useEffect(() => {
@@ -89,17 +89,14 @@ export default function StorefrontPage() {
             (r: Record<string, unknown>) => ({
               id: String(r.id),
               name: String(r.name),
-              category:
-                (r.category as MenuProduct["category"]) || "Best Seller",
+              category: (r.category as MenuProduct["category"]) || "Best Seller",
               description: String(r.description || ""),
               priceIdr: Number(r.price_idr || 0),
               imageUrl: String(r.image_url || DEFAULT_MENU[0].imageUrl),
               variants: Array.isArray(r.variants)
                 ? (r.variants as string[])
                 : ["Cup Regular"],
-              addons: Array.isArray(r.addons)
-                ? (r.addons as MenuProduct["addons"])
-                : [],
+              addons: Array.isArray(r.addons) ? (r.addons as MenuProduct["addons"]) : [],
               available: Boolean(r.available ?? true),
             })
           );
@@ -187,9 +184,7 @@ export default function StorefrontPage() {
   function updateQty(index: number, delta: number) {
     setCart((prev) =>
       prev
-        .map((row, idx) =>
-          idx === index ? { ...row, qty: row.qty + delta } : row
-        )
+        .map((row, idx) => (idx === index ? { ...row, qty: row.qty + delta } : row))
         .filter((row) => row.qty > 0)
     );
   }
@@ -293,30 +288,27 @@ export default function StorefrontPage() {
               Segarnya Es Teler Creamy, Langsung Checkout WA
             </h2>
             <p className="text-sm text-white/90">
-              Pilih ukuran cup, tambah topping favorit, lalu kirim pesanan otomatis
-              ke dapur.
+              Pilih ukuran cup, tambah topping favorit, lalu kirim pesanan otomatis ke dapur.
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
-            {(["Pickup", "Delivery", "Pre-Order"] as FulfillmentMode[]).map(
-              (m) => (
-                <button
-                  key={m}
-                  type="button"
-                  onClick={() => {
-                    setMode(m);
-                    setFormError("");
-                  }}
-                  className={`px-4 py-2 rounded-full text-sm font-semibold border transition ${
-                    mode === m
-                      ? "bg-white text-[#8B1E24] border-white"
-                      : "bg-transparent text-white border-white/40"
-                  }`}
-                >
-                  {m}
-                </button>
-              )
-            )}
+            {(["Pickup", "Delivery", "Pre-Order"] as FulfillmentMode[]).map((m) => (
+              <button
+                key={m}
+                type="button"
+                onClick={() => {
+                  setMode(m);
+                  setFormError("");
+                }}
+                className={`px-4 py-2 rounded-full text-sm font-semibold border transition ${
+                  mode === m
+                    ? "bg-white text-[#8B1E24] border-white"
+                    : "bg-transparent text-white border-white/40"
+                }`}
+              >
+                {m}
+              </button>
+            ))}
           </div>
         </section>
 
@@ -384,6 +376,7 @@ export default function StorefrontPage() {
                       <div className="flex flex-wrap gap-1.5">
                         {item.variants.map((v) => {
                           const extra = getVariantExtra(item, v);
+                          const cleanLabel = v.replace(/\s*\(\+?\s*Rp\s*[\d.]+\)/i, "");
                           return (
                             <button
                               key={v}
@@ -400,7 +393,7 @@ export default function StorefrontPage() {
                                   : "bg-[#FAF7F2] text-[#2A1C1D] border-[#E4DCD0]"
                               }`}
                             >
-                              {v}
+                              {cleanLabel}
                               {extra > 0 ? ` (+${formatIdr(extra)})` : ""}
                             </button>
                           );
@@ -457,9 +450,7 @@ export default function StorefrontPage() {
             <div className="flex items-center gap-3 text-xs text-[#584140]">
               <span>
                 Kemasan {formatIdr(settings.packagingFeeIdr)} • Ongkir{" "}
-                {mode === "Delivery"
-                  ? formatIdr(settings.deliveryFeeIdr)
-                  : "Rp 0"}
+                {mode === "Delivery" ? formatIdr(settings.deliveryFeeIdr) : "Rp 0"}
               </span>
               {cart.length > 0 && (
                 <button
@@ -487,10 +478,8 @@ export default function StorefrontPage() {
                   <div>
                     <p className="font-semibold">{row.name}</p>
                     <p className="text-xs text-[#584140]">
-                      {[row.variant, ...(row.addons || [])]
-                        .filter(Boolean)
-                        .join(" • ")}{" "}
-                      • {formatIdr(row.unitPriceIdr)}/cup
+                      {[row.variant, ...(row.addons || [])].filter(Boolean).join(" • ")} •{" "}
+                      {formatIdr(row.unitPriceIdr)}/cup
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
@@ -501,9 +490,7 @@ export default function StorefrontPage() {
                     >
                       -
                     </button>
-                    <span className="w-6 text-center font-semibold">
-                      {row.qty}
-                    </span>
+                    <span className="w-6 text-center font-semibold">{row.qty}</span>
                     <button
                       type="button"
                       onClick={() => updateQty(idx, 1)}
