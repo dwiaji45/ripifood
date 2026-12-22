@@ -14,7 +14,7 @@ Aplikasi web katalog kuliner, pemesanan via WhatsApp, serta dashboard admin untu
 - **Database & Keep-Alive:** Skema PostgreSQL di Supabase (`products`, `orders`, `order_items`, `ledger_entries`), endpoint `/api/health`, dan GitHub Actions cron untuk mencegah idle pause[span_10](start_span)[span_10](end_span)[span_11](start_span)[span_11](end_span)[span_12](start_span)[span_12](end_span).
 
 ## Struktur Folder
-```text
+text
 ripifood/
 ├── .github/
 │   └── workflows/
