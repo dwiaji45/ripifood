@@ -17,6 +17,22 @@ import {
 const MENU_STORAGE_KEY = "ripi_menu_v1";
 const SETTINGS_STORAGE_KEY = "ripi_settings_v1";
 
+function getVariantExtra(item: MenuProduct, variant: string): number {
+  const v = variant.toLowerCase();
+  if (v.includes("jumbo")) {
+    return item.priceIdr === 18000 ? 7000 : 5000;
+  }
+  return 0;
+}
+
+function getUnitPrice(item: MenuProduct, variant: string, addons: string[]): number {
+  const addonTotal = addons.reduce((sum, name) => {
+    const found = item.addons.find((a) => a.name === name);
+    return sum + (found ? found.priceIdr : 0);
+  }, 0);
+  return item.priceIdr + getVariantExtra(item, variant) + addonTotal;
+}
+
 export default function StorefrontPage() {
   const [menu, setMenu] = useState<MenuProduct[]>(DEFAULT_MENU);
   const [settings, setSettings] = useState<StoreSettings>(DEFAULT_SETTINGS);
@@ -91,12 +107,7 @@ export default function StorefrontPage() {
   function addItem(item: MenuProduct) {
     const variant = selectedVariant[item.id] || item.variants[0] || "Standard";
     const chosenAddons = selectedAddons[item.id] || [];
-    const addonTotal = chosenAddons.reduce((sum, name) => {
-      const found = item.addons.find((a) => a.name === name);
-      return sum + (found ? found.priceIdr : 0);
-    }, 0);
-    const variantBump = variant.toLowerCase().includes("jumbo") ? 5000 : 0;
-    const unitPriceIdr = item.priceIdr + variantBump + addonTotal;
+    const unitPriceIdr = getUnitPrice(item, variant, chosenAddons);
 
     const addonKey = [...chosenAddons].sort().join(",");
     setCart((prev) => {
@@ -260,6 +271,8 @@ export default function StorefrontPage() {
           {filteredMenu.map((item) => {
             const activeVariant = selectedVariant[item.id] || item.variants[0] || "Standard";
             const activeAddons = selectedAddons[item.id] || [];
+            const displayPrice = getUnitPrice(item, activeVariant, activeAddons);
+
             return (
               <article
                 key={item.id}
@@ -277,7 +290,7 @@ export default function StorefrontPage() {
                         {item.category}
                       </span>
                       <span className="text-sm font-bold text-[#2A1C1D]">
-                        {formatIdr(item.priceIdr)}
+                        {formatIdr(displayPrice)}
                       </span>
                     </div>
                     <div>
@@ -287,22 +300,26 @@ export default function StorefrontPage() {
 
                     {item.variants.length > 0 && (
                       <div className="flex flex-wrap gap-1.5">
-                        {item.variants.map((v) => (
-                          <button
-                            key={v}
-                            type="button"
-                            onClick={() =>
-                              setSelectedVariant((prev) => ({ ...prev, [item.id]: v }))
-                            }
-                            className={`text-xs px-2.5 py-1 rounded-full border ${
-                              activeVariant === v
-                                ? "bg-[#2A1C1D] text-white border-[#2A1C1D]"
-                                : "bg-[#FAF7F2] text-[#2A1C1D] border-[#E4DCD0]"
-                            }`}
-                          >
-                            {v}
-                          </button>
-                        ))}
+                        {item.variants.map((v) => {
+                          const extra = getVariantExtra(item, v);
+                          return (
+                            <button
+                              key={v}
+                              type="button"
+                              onClick={() =>
+                                setSelectedVariant((prev) => ({ ...prev, [item.id]: v }))
+                              }
+                              className={`text-xs px-2.5 py-1 rounded-full border ${
+                                activeVariant === v
+                                  ? "bg-[#2A1C1D] text-white border-[#2A1C1D]"
+                                  : "bg-[#FAF7F2] text-[#2A1C1D] border-[#E4DCD0]"
+                              }`}
+                            >
+                              {v}
+                              {extra > 0 ? ` (+${formatIdr(extra)})` : ""}
+                            </button>
+                          );
+                        })}
                       </div>
                     )}
 
