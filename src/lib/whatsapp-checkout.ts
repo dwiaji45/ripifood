@@ -11,6 +11,7 @@ export interface MenuProduct {
   category: "Best Seller" | "Signature" | "Bundle";
   description: string;
   priceIdr: number;
+  jumboPriceIdr?: number;
   imageUrl: string;
   variants: string[];
   addons: MenuAddon[];
@@ -41,6 +42,7 @@ export interface CheckoutPayload {
   orderCode: string;
   customerName: string;
   customerPhone?: string;
+  address?: string;
   fulfillmentMode: FulfillmentMode;
   items: CheckoutItem[];
   packagingFeeIdr: number;
@@ -84,7 +86,12 @@ export function normalizeWaMe(raw: string): string {
   return `62${digits}`;
 }
 
-function makeSvgDataUri(title: string, badge: string, bgStart: string, bgEnd: string): string {
+function makeSvgDataUri(
+  title: string,
+  badge: string,
+  bgStart: string,
+  bgEnd: string
+): string {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="800" height="500" viewBox="0 0 800 500">
     <defs>
       <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
@@ -108,9 +115,16 @@ export const DEFAULT_MENU: MenuProduct[] = [
     id: "es-teler-original",
     name: "Es Teler Creamy Original",
     category: "Best Seller",
-    description: "Alpukat mentega, nangka manis, kelapa muda, dan kuah susu creamy dingin.",
+    description:
+      "Alpukat mentega, nangka manis, kelapa muda, dan kuah susu creamy dingin.",
     priceIdr: 18000,
-    imageUrl: makeSvgDataUri("Es Teler Original", "BEST SELLER", "#8B1E24", "#5A1216"),
+    jumboPriceIdr: 25000,
+    imageUrl: makeSvgDataUri(
+      "Es Teler Original",
+      "BEST SELLER",
+      "#8B1E24",
+      "#5A1216"
+    ),
     variants: ["Cup Regular", "Cup Jumbo"],
     addons: [
       { name: "Extra Keju", priceIdr: 4000 },
@@ -122,9 +136,16 @@ export const DEFAULT_MENU: MenuProduct[] = [
     id: "es-teler-durian",
     name: "Es Teler Creamy Durian",
     category: "Signature",
-    description: "Daging durian pilihan berpadu kuah creamy gurih dan topping melimpah.",
+    description:
+      "Daging durian pilihan berpadu kuah creamy gurih dan topping melimpah.",
     priceIdr: 25000,
-    imageUrl: makeSvgDataUri("Es Teler Durian", "SIGNATURE", "#6E2B1D", "#3B1710"),
+    jumboPriceIdr: 32000,
+    imageUrl: makeSvgDataUri(
+      "Es Teler Durian",
+      "SIGNATURE",
+      "#6E2B1D",
+      "#3B1710"
+    ),
     variants: ["Cup Regular", "Cup Jumbo"],
     addons: [
       { name: "Extra Keju", priceIdr: 4000 },
@@ -136,9 +157,16 @@ export const DEFAULT_MENU: MenuProduct[] = [
     id: "paket-duo-ripi",
     name: "Paket Duo Creamy Ripi",
     category: "Bundle",
-    description: "2 cup Es Teler Original + gratis sendok & kemasan aman untuk sharing.",
+    description:
+      "2 cup Es Teler Original + gratis sendok & kemasan aman untuk sharing.",
     priceIdr: 34000,
-    imageUrl: makeSvgDataUri("Paket Duo Ripi", "BUNDLE", "#9A3412", "#6A1B1A"),
+    jumboPriceIdr: 42000,
+    imageUrl: makeSvgDataUri(
+      "Paket Duo Ripi",
+      "BUNDLE",
+      "#9A3412",
+      "#6A1B1A"
+    ),
     variants: ["2x Cup Regular", "2x Cup Jumbo"],
     addons: [{ name: "Extra Keju", priceIdr: 4000 }],
     available: true,
@@ -206,21 +234,33 @@ export function buildRipiWhatsAppCheckout(payload: CheckoutPayload): {
   const hoursLabel = payload.settings?.hoursLabel || RIPI_CONFIG.hoursLabel;
   const openHour = payload.settings?.openHourWib ?? RIPI_CONFIG.openHourWib;
   const closeHour = payload.settings?.closeHourWib ?? RIPI_CONFIG.closeHourWib;
-  const waMe = normalizeWaMe(payload.settings?.whatsappRaw || RIPI_CONFIG.whatsappRaw);
+  const waMe = normalizeWaMe(
+    payload.settings?.whatsappRaw || RIPI_CONFIG.whatsappRaw
+  );
 
-  const kitchen = getKitchenStatusWib(payload.now, hoursLabel, openHour, closeHour);
+  const kitchen = getKitchenStatusWib(
+    payload.now,
+    hoursLabel,
+    openHour,
+    closeHour
+  );
   const effectiveMode: FulfillmentMode =
     !kitchen.isOpen && payload.fulfillmentMode !== "Pre-Order"
       ? "Pre-Order"
       : payload.fulfillmentMode;
 
   const safeItems = payload.items.map((item) => {
-    const qty = Math.min(RIPI_CONFIG.maxQtyPerItem, Math.max(1, Math.floor(item.qty)));
+    const qty = Math.min(
+      RIPI_CONFIG.maxQtyPerItem,
+      Math.max(1, Math.floor(item.qty))
+    );
     const unitPriceIdr = Math.max(0, Math.floor(item.unitPriceIdr));
     return {
       name: sanitizeText(item.name, 80),
       variant: sanitizeText(item.variant, 40),
-      addons: (item.addons || []).map((a) => sanitizeText(a, 40)).filter(Boolean),
+      addons: (item.addons || [])
+        .map((a) => sanitizeText(a, 40))
+        .filter(Boolean),
       unitPriceIdr,
       qty,
       lineTotalIdr: unitPriceIdr * qty,
@@ -238,6 +278,7 @@ export function buildRipiWhatsAppCheckout(payload: CheckoutPayload): {
 
   const customerName = sanitizeText(payload.customerName, 60) || "Pelanggan";
   const customerPhone = sanitizeText(payload.customerPhone, 25);
+  const address = sanitizeText(payload.address, 180);
   const notes = sanitizeText(payload.notes, RIPI_CONFIG.maxNotesLength);
 
   const itemLines = safeItems
@@ -254,6 +295,7 @@ export function buildRipiWhatsAppCheckout(payload: CheckoutPayload): {
     `Nama: ${customerName}`,
     customerPhone ? `No. HP: ${customerPhone}` : null,
     `Mode: *${effectiveMode}*`,
+    effectiveMode === "Delivery" && address ? `Alamat: ${address}` : null,
     `Waktu kirim (WIB): ${kitchen.localTimeLabel} (${kitchen.note})`,
     "",
     "Rincian Menu:",
