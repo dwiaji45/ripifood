@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { supabase } from "../../../lib/supabase";
 import { fail, isAdmin, noDatabase, unauthorized } from "../../../lib/admin-auth";
 import { loadSettings, toProduct } from "../../../lib/db-map";
+import { notifyTelegram } from "../../../lib/telegram";
 import { getUnitPrice } from "../../../lib/pricing";
 import { buildRipiWhatsAppCheckout, type FulfillmentMode } from "../../../lib/whatsapp-checkout";
 
@@ -68,6 +69,9 @@ export async function POST(req: Request) {
   if ((recent.count ?? 0) >= 40) return fail("Sistem sedang ramai, silakan pesan langsung via WhatsApp.", 429);
 
   const settings = await loadSettings();
+  if (settings.isClosed) {
+    return fail(settings.closedNote || "Toko sedang tutup. Silakan pesan lagi nanti.", 409);
+  }
   const orderCode = newCode();
   const checkout = buildRipiWhatsAppCheckout({
     orderCode, customerName: name, customerPhone: phone, address, notes,
@@ -81,6 +85,7 @@ export async function POST(req: Request) {
     total_idr: checkout.totalIdr,
   });
   if (inserted.error) return fail(inserted.error.message, 500);
+  await notifyTelegram(`PESANAN BARU\n\n${checkout.message.replace(/\*/g, "")}`);
   return NextResponse.json({ ok: true, url: checkout.url, orderCode, totalIdr: checkout.totalIdr });
 }
 

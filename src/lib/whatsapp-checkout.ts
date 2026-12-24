@@ -30,6 +30,8 @@ export interface StoreSettings {
   closeHourWib: number;
   packagingFeeIdr: number;
   deliveryFeeIdr: number;
+  isClosed?: boolean;
+  closedNote?: string;
 }
 
 export interface CheckoutItem {

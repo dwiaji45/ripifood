@@ -189,6 +189,7 @@ export default function StorefrontPage() {
   });
 
   async function sendOrder() {
+    if (settings.isClosed) return setFormError(settings.closedNote || "Toko sedang tutup.");
     if (!customerName.trim()) return setFormError("Isi nama pemesan terlebih dahulu.");
     if (mode === "Delivery" && !address.trim()) {
       return setFormError("Isi alamat atau patokan untuk pesanan Delivery.");
@@ -346,7 +347,7 @@ export default function StorefrontPage() {
               <h1 className="text-base sm:text-lg font-bold truncate">
                 {settings.brandName}
               </h1>
-              <p className="text-xs text-[#584140] truncate">{kitchen?.note ?? settings.hoursLabel}</p>
+              <p className="text-xs text-[#584140] truncate">{settings.isClosed ? "Toko sedang tutup" : kitchen?.note ?? settings.hoursLabel}</p>
             </div>
           </div>
 
@@ -379,6 +380,12 @@ export default function StorefrontPage() {
       </header>
 
       <main className="flex-1 max-w-6xl w-full mx-auto px-4 py-6 space-y-6">
+        {settings.isClosed && (
+          <div role="status" className="rounded-2xl border border-[#8B1E24] bg-[#8B1E24]/10 text-[#8B1E24] px-4 py-3 text-sm font-semibold">
+            {settings.closedNote || "Toko sedang tutup. Silakan pesan lagi nanti."}
+          </div>
+        )}
+
         <section className="rounded-3xl bg-[#8B1E24] text-white p-6 md:p-8 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
           <div className="space-y-1.5 max-w-xl">
             <span className="inline-block text-xs uppercase tracking-wider px-3 py-1 rounded-full bg-white/15">
@@ -630,11 +637,11 @@ export default function StorefrontPage() {
 
           <button
             type="button"
-            disabled={cart.length === 0 || sending}
+            disabled={cart.length === 0 || sending || settings.isClosed}
             onClick={sendOrder}
             className="w-full py-3 rounded-full bg-[#8B1E24] text-white font-semibold text-sm hover:bg-[#73181D] transition disabled:bg-[#8B1E24]/40 disabled:cursor-not-allowed"
           >
-            {sending ? "Mengirim..." : "Pesan via WhatsApp"}
+            {settings.isClosed ? "Toko sedang tutup" : sending ? "Mengirim..." : "Pesan via WhatsApp"}
           </button>
           {sentUrl && (
             <p className="text-xs text-center">

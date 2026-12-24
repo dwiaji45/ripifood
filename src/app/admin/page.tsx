@@ -72,6 +72,31 @@ async function shrink(file: File): Promise<Blob> {
   return new Promise((resolve) => canvas.toBlob((b) => resolve(b ?? file), "image/jpeg", 0.85));
 }
 
+/** Pesan siap kirim ke pelanggan sesuai tahap pesanan. */
+function quickReplies(o: OrderRecord, brand: string): [string, string][] {
+  if (!o.customer_phone || o.status === "Batal") return [];
+  const hi = `Halo ${o.customer_name}, ini ${brand}. Pesanan ${o.id} (${formatIdr(o.total_idr)})`;
+  return [
+    ["Diterima", `${hi} sudah kami terima dan segera diproses. Terima kasih!`],
+    o.mode === "Delivery"
+      ? ["Diantar", `${hi} sedang diantar. Mohon ditunggu ya.`]
+      : ["Siap diambil", `${hi} sudah siap diambil. Ditunggu ya!`],
+  ];
+}
+
+/** Dua nada pendek tanpa file audio. */
+function beep(audio: AudioContext) {
+  [0, 0.25].forEach((at) => {
+    const tone = audio.createOscillator();
+    const volume = audio.createGain();
+    tone.frequency.value = 880;
+    volume.gain.value = 0.3;
+    tone.connect(volume).connect(audio.destination);
+    tone.start(audio.currentTime + at);
+    tone.stop(audio.currentTime + at + 0.18);
+  });
+}
+
 export default function AdminPage() {
   const [pin, setPin] = useState("");
   const [unlocked, setUnlocked] = useState(false);
@@ -89,6 +114,12 @@ export default function AdminPage() {
   const [uploading, setUploading] = useState(false);
   const [importingCatalog, setImportingCatalog] = useState(false);
   const [toast, setToast] = useState("");
+
+  const [menuSearch, setMenuSearch] = useState("");
+  const [soundOn, setSoundOn] = useState(false);
+  const [newCount, setNewCount] = useState(0);
+  const audioRef = useRef<AudioContext | null>(null);
+  const seenRef = useRef<Set<string> | null>(null);
 
   const menuFileRef = useRef<HTMLInputElement | null>(null);
   const logoFileRef = useRef<HTMLInputElement | null>(null);
@@ -201,9 +232,61 @@ export default function AdminPage() {
   );
 
   const filteredAdminMenu = useMemo(() => {
-    if (adminTypeFilter === "Semua") return menu;
-    return menu.filter((item) => item.type === adminTypeFilter);
-  }, [menu, adminTypeFilter]);
+    const q = menuSearch.trim().toLowerCase();
+    return menu.filter(
+      (item) =>
+        (adminTypeFilter === "Semua" || item.type === adminTypeFilter) &&
+        item.name.toLowerCase().includes(q)
+    );
+  }, [menu, adminTypeFilter, menuSearch]);
+
+  // Pantau pesanan baru, terlepas dari rentang tanggal yang sedang dilihat.
+  useEffect(() => {
+    if (!unlocked) return;
+    seenRef.current = null;
+    const check = async () => {
+      try {
+        const { data } = await api(`/api/orders?from=${daysAgo(1)}`);
+        const seen = seenRef.current;
+        const incoming = (data as OrderRecord[]).filter((o) => o.items.length && !seen?.has(o.id));
+        seenRef.current = new Set((data as OrderRecord[]).map((o) => o.id));
+        if (!seen || !incoming.length) return; // pemuatan pertama hanya jadi patokan
+        setNewCount((n) => n + incoming.length);
+        notify(`Pesanan baru dari ${incoming[0].customer_name}`);
+        if (audioRef.current) beep(audioRef.current);
+        loadReport().catch(() => {});
+      } catch {
+        // dicoba lagi pada putaran berikutnya
+      }
+    };
+    check();
+    const timer = setInterval(check, 15_000);
+    return () => clearInterval(timer);
+  }, [unlocked, api, loadReport]);
+
+  useEffect(() => {
+    document.title = newCount ? `(${newCount}) Pesanan baru` : "Admin";
+  }, [newCount]);
+
+  function toggleSound() {
+    if (soundOn) {
+      audioRef.current?.close();
+      audioRef.current = null;
+    } else {
+      audioRef.current = new AudioContext(); // harus dibuat dari klik agar diizinkan browser
+      beep(audioRef.current);
+    }
+    setSoundOn(!soundOn);
+  }
+
+  function toggleStore() {
+    const closing = !settings.isClosed;
+    if (closing && !window.confirm("Tutup toko? Pelanggan tidak bisa memesan sampai dibuka lagi.")) return;
+    run(async () => {
+      const fresh = (await api("/api/settings")).data; // jangan ikut menyimpan isian form yang belum disimpan
+      await send("/api/settings", "PUT", { ...fresh, isClosed: closing });
+    }, closing ? "Toko ditutup" : "Toko dibuka");
+  }
 
   // Omzet hanya dari pesanan berstatus Selesai.
   const completed = useMemo(() => orders.filter((o) => o.status === "Selesai"), [orders]);
@@ -511,6 +594,35 @@ export default function AdminPage() {
         ) : (
           <>
             <div className="flex flex-wrap items-center gap-2 text-xs">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={toggleStore}
+                aria-pressed={Boolean(settings.isClosed)}
+                className={`px-4 py-2 rounded-full font-bold text-white disabled:opacity-50 ${settings.isClosed ? "bg-[#8B1E24]" : "bg-green-700"}`}
+              >
+                {settings.isClosed ? "Toko TUTUP • ketuk untuk buka" : "Toko BUKA • ketuk untuk tutup"}
+              </button>
+              <button
+                type="button"
+                onClick={toggleSound}
+                aria-pressed={soundOn}
+                className="px-4 py-2 rounded-full font-semibold border border-[#E4DCD0] bg-white"
+              >
+                {soundOn ? "Bunyi notifikasi: aktif" : "Aktifkan bunyi notifikasi"}
+              </button>
+              {newCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => { setTab("orders"); setFrom(daysAgo(0)); setTo(daysAgo(0)); setNewCount(0); }}
+                  className="px-4 py-2 rounded-full font-bold bg-[#2A1C1D] text-white"
+                >
+                  {newCount} pesanan baru • lihat
+                </button>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 text-xs">
               {([["Hari ini", 0], ["7 hari", 6], ["30 hari", 29]] as const).map(([label, n]) => (
                 <button
                   key={label}
@@ -760,6 +872,14 @@ export default function AdminPage() {
                       </span>
                     </div>
 
+                    <input
+                      type="search"
+                      placeholder="Cari menu untuk ditandai habis..."
+                      value={menuSearch}
+                      onChange={(e) => setMenuSearch(e.target.value)}
+                      className="w-full rounded-xl border border-[#E4DCD0] bg-white px-3 py-2 text-base sm:text-sm"
+                    />
+
                     {filteredAdminMenu.map((item) => (
                       <div
                         key={item.id}
@@ -939,6 +1059,18 @@ export default function AdminPage() {
                             Chat {order.customer_phone}
                           </a>
                         )}
+                        <div className="flex flex-wrap gap-2 pt-1">
+                          {quickReplies(order, settings.brandName).map(([label, message]) => (
+                            <a
+                              key={label}
+                              href={`https://wa.me/${normalizeWaMe(order.customer_phone)}?text=${encodeURIComponent(message)}`}
+                              target="_blank" rel="noopener noreferrer"
+                              className="px-3 py-2 rounded-full text-xs font-semibold border border-green-700 text-green-800 bg-white"
+                            >
+                              WA: {label}
+                            </a>
+                          ))}
+                        </div>
                       </div>
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="text-xs font-semibold">{order.status}</span>
@@ -1022,6 +1154,18 @@ export default function AdminPage() {
                 className="max-w-2xl bg-white border border-[#E4DCD0] rounded-2xl p-5 space-y-4"
               >
                 <h2 className="font-bold text-base">Pengaturan Toko & Kontak</h2>
+
+                <div>
+                  <label className="text-xs font-semibold text-[#584140]">Pesan saat toko ditutup</label>
+                  <input
+                    type="text"
+                    maxLength={160}
+                    placeholder="Toko sedang tutup. Silakan pesan lagi nanti."
+                    value={settings.closedNote ?? ""}
+                    onChange={(e) => setSettings((s) => ({ ...s, closedNote: e.target.value }))}
+                    className="mt-1 w-full rounded-xl border border-[#E4DCD0] px-3 py-2 text-sm"
+                  />
+                </div>
 
                 <div className="flex items-center gap-3">
                   <input
