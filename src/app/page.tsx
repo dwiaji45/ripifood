@@ -3,7 +3,6 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   buildRipiWhatsAppCheckout,
-  DEFAULT_MENU,
   DEFAULT_SETTINGS,
   formatIdr,
   getKitchenStatusWib,
@@ -14,54 +13,13 @@ import {
   type ProductType,
   type StoreSettings,
 } from "../lib/whatsapp-checkout";
+import { cleanVariant, getUnitPrice, getVariantExtra } from "../lib/pricing";
 
-const MENU_STORAGE_KEY = "ripi_menu_v1";
-const SETTINGS_STORAGE_KEY = "ripi_settings_v1";
+const CART_STORAGE_KEY = "ripi_cart_v2";
 const MAPS_URL = "https://maps.app.goo.gl/kpNyJjhpeqZUyPpn7?g_st=ac";
 
-function inferType(item: MenuProduct): ProductType {
-  if (item.type === "Minuman" || item.type === "Makanan") return item.type;
-  const text = `${item.name} ${item.description}`.toLowerCase();
-  if (
-    text.includes("teler") ||
-    text.includes("avocado") ||
-    text.includes("alpucok") ||
-    text.includes("ubi") ||
-    text.includes("jadoel") ||
-    text.includes("es ")
-  ) {
-    return "Minuman";
-  }
-  return "Makanan";
-}
-
-function getVariantExtra(item: MenuProduct, variant: string): number {
-  const match = variant.match(/\(\+?\s*Rp\s*([\d.]+)\)/i);
-  if (match) {
-    return Number(match[1].replace(/\./g, "")) || 0;
-  }
-  const v = variant.toLowerCase();
-  if (!v.includes("jumbo")) return 0;
-  if (typeof item.jumboPriceIdr === "number" && item.jumboPriceIdr > item.priceIdr) {
-    return item.jumboPriceIdr - item.priceIdr;
-  }
-  return item.priceIdr === 18000 ? 7000 : 5000;
-}
-
-function getUnitPrice(
-  item: MenuProduct,
-  variant: string,
-  addons: string[]
-): number {
-  const addonTotal = addons.reduce((sum, name) => {
-    const found = item.addons.find((a) => a.name === name);
-    return sum + (found ? found.priceIdr : 0);
-  }, 0);
-  return item.priceIdr + getVariantExtra(item, variant) + addonTotal;
-}
-
 export default function StorefrontPage() {
-  const [menu, setMenu] = useState<MenuProduct[]>(DEFAULT_MENU);
+  const [menu, setMenu] = useState<MenuProduct[]>([]);
   const [settings, setSettings] = useState<StoreSettings>(DEFAULT_SETTINGS);
   const [menuType, setMenuType] = useState<"Semua" | ProductType>("Semua");
   const [category, setCategory] = useState<string>("Semua");
@@ -77,72 +35,57 @@ export default function StorefrontPage() {
   const [selectedAddons, setSelectedAddons] = useState<Record<string, string[]>>({});
   const [cart, setCart] = useState<CheckoutItem[]>([]);
 
-  useEffect(() => {
-    try {
-      const savedMenu = localStorage.getItem(MENU_STORAGE_KEY);
-      if (savedMenu) {
-        const parsed = JSON.parse(savedMenu) as MenuProduct[];
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          setMenu(parsed.map((item) => ({ ...item, type: inferType(item) })));
-        }
-      }
-      const savedSettings = localStorage.getItem(SETTINGS_STORAGE_KEY);
-      if (savedSettings) {
-        setSettings({ ...DEFAULT_SETTINGS, ...JSON.parse(savedSettings) });
-      }
-    } catch {
-      // fallback ke default
-    }
+  const [loading, setLoading] = useState(true);
+  const [online, setOnline] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [sentUrl, setSentUrl] = useState("");
+  const [now, setNow] = useState<Date | null>(null);
 
+  useEffect(() => {
+    setNow(new Date());
+    const timer = setInterval(() => setNow(new Date()), 60_000);
+    let saved: CheckoutItem[] = [];
+    try {
+      saved = JSON.parse(localStorage.getItem(CART_STORAGE_KEY) || "[]");
+    } catch {
+      // keranjang lama rusak: abaikan
+    }
     (async () => {
       try {
-        const res = await fetch("/api/products");
-        const json = await res.json();
-        if (
-          json?.source === "supabase" &&
-          Array.isArray(json.data) &&
-          json.data.length > 0
-        ) {
-          const mapped: MenuProduct[] = json.data.map(
-            (r: Record<string, unknown>) => {
-              const base: MenuProduct = {
-                id: String(r.id),
-                name: String(r.name),
-                type: (r.type as ProductType) || "Minuman",
-                category: (r.category as MenuProduct["category"]) || "Best Seller",
-                description: String(r.description || ""),
-                priceIdr: Number(r.price_idr || 0),
-                imageUrl: String(r.image_url || DEFAULT_MENU[0].imageUrl),
-                variants: Array.isArray(r.variants)
-                  ? (r.variants as string[])
-                  : ["Cup Regular"],
-                addons: Array.isArray(r.addons)
-                  ? (r.addons as MenuProduct["addons"])
-                  : [],
-                available: Boolean(r.available ?? true),
-              };
-              return { ...base, type: inferType(base) };
-            }
-          );
-          setMenu(mapped);
-          localStorage.setItem(MENU_STORAGE_KEY, JSON.stringify(mapped));
-        }
+        const json = await (await fetch("/api/menu", { cache: "no-store" })).json();
+        const products: MenuProduct[] = json.products;
+        setMenu(products);
+        setSettings(json.settings);
+        setOnline(json.source === "supabase");
+        // Buang item yang sudah habis dan pakai harga terbaru.
+        setCart(
+          saved.flatMap((row) => {
+            const p = products.find((m) => m.id === row.productId && m.available);
+            return p
+              ? [{ ...row, unitPriceIdr: getUnitPrice(p, row.variant || "", row.addons || []) }]
+              : [];
+          })
+        );
       } catch {
-        // tetap pakai data lokal
+        setFormError("Menu gagal dimuat. Periksa koneksi lalu muat ulang halaman.");
       }
+      setLoading(false);
     })();
+    return () => clearInterval(timer);
   }, []);
 
-  const kitchen = useMemo(
-    () =>
-      getKitchenStatusWib(
-        new Date(),
-        settings.hoursLabel,
-        settings.openHourWib,
-        settings.closeHourWib
-      ),
-    [settings.hoursLabel, settings.openHourWib, settings.closeHourWib]
-  );
+  useEffect(() => {
+    if (loading) return;
+    try {
+      localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(cart));
+    } catch {
+      // penyimpanan penuh / diblokir
+    }
+  }, [cart, loading]);
+
+  const kitchen = now
+    ? getKitchenStatusWib(now, settings.hoursLabel, settings.openHourWib, settings.closeHourWib)
+    : null;
 
   const categories = ["Semua", "Best Seller", "Signature", "Bundle"];
 
@@ -150,7 +93,7 @@ export default function StorefrontPage() {
     const q = query.trim().toLowerCase();
     return menu.filter((item) => {
       if (!item.available) return false;
-      const itemType = inferType(item);
+      const itemType = item.type;
       const matchType = menuType === "Semua" || itemType === menuType;
       const matchCat = category === "Semua" || item.category === category;
       const matchQuery =
@@ -162,11 +105,11 @@ export default function StorefrontPage() {
   }, [menu, menuType, category, query]);
 
   const drinkItems = useMemo(
-    () => filteredMenu.filter((i) => inferType(i) === "Minuman"),
+    () => filteredMenu.filter((i) => i.type === "Minuman"),
     [filteredMenu]
   );
   const foodItems = useMemo(
-    () => filteredMenu.filter((i) => inferType(i) === "Makanan"),
+    () => filteredMenu.filter((i) => i.type === "Makanan"),
     [filteredMenu]
   );
 
@@ -185,6 +128,7 @@ export default function StorefrontPage() {
 
   function addItem(item: MenuProduct) {
     setFormError("");
+    setSentUrl("");
     const variant = selectedVariant[item.id] || item.variants[0] || "Standard";
     const chosenAddons = selectedAddons[item.id] || [];
     const unitPriceIdr = getUnitPrice(item, variant, chosenAddons);
@@ -193,13 +137,13 @@ export default function StorefrontPage() {
     setCart((prev) => {
       const idx = prev.findIndex(
         (c) =>
-          c.name === item.name &&
+          c.productId === item.id &&
           (c.variant || "") === variant &&
           [...(c.addons || [])].sort().join(",") === addonKey
       );
       if (idx >= 0) {
         const next = [...prev];
-        next[idx] = { ...next[idx], qty: next[idx].qty + 1 };
+        next[idx] = { ...next[idx], qty: Math.min(50, next[idx].qty + 1) };
         return next;
       }
       return [
@@ -219,7 +163,7 @@ export default function StorefrontPage() {
   function updateQty(index: number, delta: number) {
     setCart((prev) =>
       prev
-        .map((row, idx) => (idx === index ? { ...row, qty: row.qty + delta } : row))
+        .map((row, idx) => (idx === index ? { ...row, qty: Math.min(50, row.qty + delta) } : row))
         .filter((row) => row.qty > 0)
     );
   }
@@ -231,7 +175,7 @@ export default function StorefrontPage() {
   const totalQty = cart.reduce((sum, i) => sum + i.qty, 0);
 
   const checkout = buildRipiWhatsAppCheckout({
-    orderCode: `RIPI-${Date.now().toString().slice(-5)}`,
+    orderCode: "-",
     customerName: customerName || "Pelanggan",
     customerPhone,
     address,
@@ -244,23 +188,36 @@ export default function StorefrontPage() {
     settings,
   });
 
-  function handleWhatsAppClick(e: React.MouseEvent<HTMLAnchorElement>) {
-    if (cart.length === 0) {
-      e.preventDefault();
-      setFormError("Pilih minimal 1 menu dulu sebelum pesan.");
-      return;
-    }
-    if (!customerName.trim()) {
-      e.preventDefault();
-      setFormError("Isi nama pemesan terlebih dahulu.");
-      return;
-    }
+  async function sendOrder() {
+    if (!customerName.trim()) return setFormError("Isi nama pemesan terlebih dahulu.");
     if (mode === "Delivery" && !address.trim()) {
-      e.preventDefault();
-      setFormError("Isi alamat atau patokan untuk pesanan Delivery.");
-      return;
+      return setFormError("Isi alamat atau patokan untuk pesanan Delivery.");
     }
     setFormError("");
+    setSending(true);
+    let url = checkout.url;
+    try {
+      if (online) {
+        const res = await fetch("/api/orders", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ customerName, customerPhone, address, notes, mode, items: cart }),
+        });
+        const json = await res.json();
+        if (json.ok) url = json.url;
+        else if (res.status === 400 || res.status === 409) {
+          setSending(false);
+          return setFormError(json.error);
+        }
+        // Gangguan server: tetap lanjut ke WhatsApp agar pesanan tidak hilang.
+      }
+    } catch {
+      // offline: pakai pesan yang disusun di perangkat
+    }
+    setSentUrl(url);
+    setCart([]);
+    setSending(false);
+    window.location.href = url; // tab yang sama: tidak diblokir popup blocker
   }
 
   const waContactUrl = `https://wa.me/${normalizeWaMe(settings.whatsappRaw)}`;
@@ -283,12 +240,13 @@ export default function StorefrontPage() {
                 <img
                   src={item.imageUrl}
                   alt={item.name}
+                  loading="lazy"
                   className="w-full h-44 object-cover bg-[#F2ECE3]"
                 />
                 <div className="p-4 space-y-3">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs text-[#8B1E24] font-semibold">
-                      {inferType(item)} • {item.category}
+                      {item.type} • {item.category}
                     </span>
                     <span className="text-sm font-bold text-[#2A1C1D]">
                       {formatIdr(displayPrice)}
@@ -305,21 +263,19 @@ export default function StorefrontPage() {
                     <div className="flex flex-wrap gap-1.5">
                       {item.variants.map((v) => {
                         const extra = getVariantExtra(item, v);
-                        const cleanLabel = v.replace(
-                          /\s*\(\+?\s*Rp\s*[\d.]+\)/i,
-                          ""
-                        );
+                        const cleanLabel = cleanVariant(v);
                         return (
                           <button
                             key={v}
                             type="button"
+                            aria-pressed={activeVariant === v}
                             onClick={() =>
                               setSelectedVariant((prev) => ({
                                 ...prev,
                                 [item.id]: v,
                               }))
                             }
-                            className={`text-xs px-2.5 py-1 rounded-full border transition ${
+                            className={`text-xs px-3 py-2 rounded-full border transition ${
                               activeVariant === v
                                 ? "bg-[#2A1C1D] text-white border-[#2A1C1D]"
                                 : "bg-[#FAF7F2] text-[#2A1C1D] border-[#E4DCD0]"
@@ -341,8 +297,9 @@ export default function StorefrontPage() {
                           <button
                             key={addon.name}
                             type="button"
+                            aria-pressed={checked}
                             onClick={() => toggleAddon(item.id, addon.name)}
-                            className={`text-xs px-2.5 py-1 rounded-full border transition ${
+                            className={`text-xs px-3 py-2 rounded-full border transition ${
                               checked
                                 ? "bg-[#8B1E24]/10 text-[#8B1E24] border-[#8B1E24] font-semibold"
                                 : "bg-white text-[#584140] border-[#E4DCD0]"
@@ -389,7 +346,7 @@ export default function StorefrontPage() {
               <h1 className="text-base sm:text-lg font-bold truncate">
                 {settings.brandName}
               </h1>
-              <p className="text-xs text-[#584140] truncate">{kitchen.note}</p>
+              <p className="text-xs text-[#584140] truncate">{kitchen?.note ?? settings.hoursLabel}</p>
             </div>
           </div>
 
@@ -478,7 +435,7 @@ export default function StorefrontPage() {
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Cari minuman / makanan..."
-              className="w-full sm:w-64 rounded-full bg-white border border-[#E4DCD0] px-4 py-2 text-sm"
+              className="w-full sm:w-64 rounded-full bg-white border border-[#E4DCD0] px-4 py-2 text-base sm:text-sm"
             />
           </div>
 
@@ -500,7 +457,9 @@ export default function StorefrontPage() {
           </div>
         </section>
 
-        {menuType === "Semua" ? (
+        {loading ? (
+          <p className="text-sm text-[#584140] py-10 text-center">Memuat menu...</p>
+        ) : menuType === "Semua" ? (
           <div className="space-y-8">
             <section className="space-y-3">
               <div className="flex items-center justify-between border-b border-[#E4DCD0] pb-2">
@@ -545,7 +504,7 @@ export default function StorefrontPage() {
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-bold text-lg">
-              Ringkasan Checkout ({checkout.effectiveMode})
+              Ringkasan Checkout ({checkout.effectiveMode}{kitchen && !kitchen.isOpen && mode !== "Pre-Order" ? " • Pre-Order" : ""})
             </h2>
             <div className="flex items-center gap-3 text-xs text-[#584140]">
               <span>
@@ -620,14 +579,14 @@ export default function StorefrontPage() {
                 setCustomerName(e.target.value);
                 setFormError("");
               }}
-              className="w-full rounded-xl border border-[#E4DCD0] px-3 py-2.5 text-sm"
+              className="w-full rounded-xl border border-[#E4DCD0] px-3 py-2.5 text-base sm:text-sm"
             />
             <input
               type="tel"
               placeholder="No. WhatsApp (opsional)"
               value={customerPhone}
               onChange={(e) => setCustomerPhone(e.target.value)}
-              className="w-full rounded-xl border border-[#E4DCD0] px-3 py-2.5 text-sm"
+              className="w-full rounded-xl border border-[#E4DCD0] px-3 py-2.5 text-base sm:text-sm"
             />
           </div>
 
@@ -640,7 +599,7 @@ export default function StorefrontPage() {
                 setAddress(e.target.value);
                 setFormError("");
               }}
-              className="w-full rounded-xl border border-[#E4DCD0] px-3 py-2.5 text-sm"
+              className="w-full rounded-xl border border-[#E4DCD0] px-3 py-2.5 text-base sm:text-sm"
             />
           )}
 
@@ -649,39 +608,52 @@ export default function StorefrontPage() {
             placeholder="Catatan pesanan (mis. es dipisah, tingkat manis)"
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
-            className="w-full rounded-xl border border-[#E4DCD0] px-3 py-2.5 text-sm"
+            className="w-full rounded-xl border border-[#E4DCD0] px-3 py-2.5 text-base sm:text-sm"
           />
 
           {formError && (
             <p className="text-xs text-[#8B1E24] font-semibold">{formError}</p>
           )}
 
-          <div className="text-sm flex justify-between font-bold border-t border-[#E4DCD0] pt-3">
-            <span>Total</span>
-            <span>{formatIdr(checkout.totalIdr)}</span>
+          <div className="text-sm space-y-1 border-t border-[#E4DCD0] pt-3">
+            <div className="flex justify-between text-[#584140]">
+              <span>Subtotal</span><span>{formatIdr(checkout.subtotalIdr)}</span>
+            </div>
+            <div className="flex justify-between text-[#584140]">
+              <span>Kemasan + ongkir</span>
+              <span>{formatIdr(checkout.packagingFeeIdr + checkout.deliveryFeeIdr)}</span>
+            </div>
+            <div className="flex justify-between font-bold">
+              <span>Total</span><span>{formatIdr(checkout.totalIdr)}</span>
+            </div>
           </div>
 
-          {cart.length > 0 ? (
-            <a
-              href={checkout.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={handleWhatsAppClick}
-              className="block text-center w-full py-3 rounded-full bg-[#8B1E24] text-white font-semibold text-sm hover:bg-[#73181D] transition"
-            >
-              Pesan via WhatsApp
-            </a>
-          ) : (
-            <button
-              type="button"
-              disabled
-              className="w-full py-3 rounded-full bg-[#8B1E24]/40 text-white font-semibold text-sm cursor-not-allowed"
-            >
-              Pesan via WhatsApp
-            </button>
+          <button
+            type="button"
+            disabled={cart.length === 0 || sending}
+            onClick={sendOrder}
+            className="w-full py-3 rounded-full bg-[#8B1E24] text-white font-semibold text-sm hover:bg-[#73181D] transition disabled:bg-[#8B1E24]/40 disabled:cursor-not-allowed"
+          >
+            {sending ? "Mengirim..." : "Pesan via WhatsApp"}
+          </button>
+          {sentUrl && (
+            <p className="text-xs text-center">
+              WhatsApp tidak terbuka?{" "}
+              <a href={sentUrl} className="underline font-semibold text-[#8B1E24]">Buka di sini</a>
+            </p>
           )}
         </section>
       </main>
+
+      {totalQty > 0 && (
+        <a
+          href="#checkout"
+          className="md:hidden sticky bottom-3 z-20 mx-4 flex justify-between rounded-full bg-[#2A1C1D] text-white px-5 py-3 text-sm font-semibold shadow-lg"
+        >
+          <span>{totalQty} item di keranjang</span>
+          <span>{formatIdr(checkout.totalIdr)}</span>
+        </a>
+      )}
 
       <footer className="border-t border-[#E4DCD0] bg-white/80">
         <div className="max-w-6xl mx-auto px-4 py-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs text-[#584140]">

@@ -1,11 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import * as XLSX from "xlsx";
 import { RIPI_POSTER_CATALOG } from "../../lib/ripi-catalog";
 import {
-  DEFAULT_MENU,
   DEFAULT_SETTINGS,
   formatIdr,
   getKitchenStatusWib,
@@ -15,64 +13,79 @@ import {
   type ProductCategory,
   type ProductType,
   type StoreSettings,
+  normalizeWaMe,
 } from "../../lib/whatsapp-checkout";
+
+type OrderStatus = "Baru" | "Diproses" | "Selesai" | "Batal";
 
 interface OrderRecord {
   id: string;
-  customerName: string;
-  customerPhone?: string;
+  customer_name: string;
+  customer_phone: string;
   mode: FulfillmentMode;
-  items?: CheckoutItem[];
-  totalIdr: number;
-  status: "Baru" | "Diproses" | "Selesai";
-  notes?: string;
+  is_preorder: boolean;
+  address: string;
+  items: CheckoutItem[];
+  total_idr: number;
+  status: OrderStatus;
+  notes: string;
+  created_at: string;
 }
 
-const MENU_STORAGE_KEY = "ripi_menu_v1";
-const ORDERS_STORAGE_KEY = "ripi_orders_v1";
-const SETTINGS_STORAGE_KEY = "ripi_settings_v1";
+interface LedgerRecord {
+  id: string;
+  entry_date: string;
+  type: "income" | "expense";
+  category: string;
+  amount_idr: number;
+  notes: string;
+}
 
-const INITIAL_ORDERS: OrderRecord[] = [
-  {
-    id: "RIPI-1001",
-    customerName: "Sari",
-    mode: "Pickup",
-    items: [{ name: "Teler Creamy Reguler", unitPriceIdr: 12000, qty: 1 }],
-    totalIdr: 14000,
-    status: "Baru",
-  },
-  {
-    id: "RIPI-1002",
-    customerName: "Bima",
-    mode: "Pre-Order",
-    items: [{ name: "Teler Creamy Jumbo", unitPriceIdr: 25000, qty: 2 }],
-    totalIdr: 52000,
-    status: "Diproses",
-  },
-];
+const wibDate = (d: Date = new Date()) =>
+  new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta" }).format(d);
+const daysAgo = (n: number) => wibDate(new Date(Date.now() - n * 86_400_000));
+const wibTime = (iso: string) =>
+  new Date(iso).toLocaleString("id-ID", { timeZone: "Asia/Jakarta", dateStyle: "short", timeStyle: "short" });
+const escapeHtml = (v: unknown) =>
+  String(v).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+// Cegah sel dijalankan sebagai rumus di Excel/Sheets.
+const csvCell = (v: unknown) => `"${String(v).replace(/^([=+\-@\t\r])/, "'$1").replace(/"/g, '""')}"`;
 
-function inferProductType(item: Partial<MenuProduct>): ProductType {
-  if (item.type === "Minuman" || item.type === "Makanan") return item.type;
-  const text = `${item.name || ""} ${item.description || ""}`.toLowerCase();
-  if (
-    text.includes("teler") ||
-    text.includes("avocado") ||
-    text.includes("alpucok") ||
-    text.includes("ubi") ||
-    text.includes("jadoel") ||
-    text.includes("es ")
-  ) {
-    return "Minuman";
-  }
-  return "Makanan";
+const NEXT_STATUS: Partial<Record<OrderStatus, [OrderStatus, string]>> = {
+  Baru: ["Diproses", "Proses"],
+  Diproses: ["Selesai", "Selesai & catat"],
+};
+
+/** Foto kamera HP biasanya >2 MB: kecilkan di perangkat sebelum diunggah. */
+async function shrink(file: File): Promise<Blob> {
+  if (file.size <= 600 * 1024) return file;
+  const img = await createImageBitmap(file).catch(() => null);
+  if (!img) return file; // format tidak dikenal: biarkan server menolaknya
+  const scale = Math.min(1, 1200 / Math.max(img.width, img.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(img.width * scale);
+  canvas.height = Math.round(img.height * scale);
+  const ctx = canvas.getContext("2d")!;
+  ctx.fillStyle = "#fff"; // JPEG tidak punya transparansi
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  return new Promise((resolve) => canvas.toBlob((b) => resolve(b ?? file), "image/jpeg", 0.85));
 }
 
 export default function AdminPage() {
   const [pin, setPin] = useState("");
   const [unlocked, setUnlocked] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
-  const [tab, setTab] = useState<"analytics" | "menu" | "orders" | "settings">("menu");
+  const [tab, setTab] = useState<"analytics" | "menu" | "orders" | "ledger" | "settings">("orders");
   const [syncStatus, setSyncStatus] = useState("Memuat...");
+  const [busy, setBusy] = useState(false);
+  const [from, setFrom] = useState(() => daysAgo(0));
+  const [to, setTo] = useState(() => daysAgo(0));
+  const [ledger, setLedger] = useState<LedgerRecord[]>([]);
+  const [expDate, setExpDate] = useState(() => daysAgo(0));
+  const [expCategory, setExpCategory] = useState("Bahan baku");
+  const [expAmount, setExpAmount] = useState("");
+  const [expNotes, setExpNotes] = useState("");
   const [uploading, setUploading] = useState(false);
   const [importingCatalog, setImportingCatalog] = useState(false);
   const [toast, setToast] = useState("");
@@ -80,8 +93,8 @@ export default function AdminPage() {
   const menuFileRef = useRef<HTMLInputElement | null>(null);
   const logoFileRef = useRef<HTMLInputElement | null>(null);
 
-  const [menu, setMenu] = useState<MenuProduct[]>(DEFAULT_MENU);
-  const [orders, setOrders] = useState<OrderRecord[]>(INITIAL_ORDERS);
+  const [menu, setMenu] = useState<MenuProduct[]>([]);
+  const [orders, setOrders] = useState<OrderRecord[]>([]);
   const [settings, setSettings] = useState<StoreSettings>(DEFAULT_SETTINGS);
 
   // Form Menu
@@ -92,7 +105,7 @@ export default function AdminPage() {
   const [menuPrice, setMenuPrice] = useState("18000");
   const [menuDesc, setMenuDesc] = useState("");
   const [menuImage, setMenuImage] = useState("");
-  const [menuVariants, setMenuVariants] = useState("Cup Regular, Cup Jumbo");
+  const [menuVariants, setMenuVariants] = useState("Cup Regular, Cup Jumbo (+Rp 7.000)");
   const [menuAvailable, setMenuAvailable] = useState(true);
 
   // Filter daftar menu di admin
@@ -101,84 +114,80 @@ export default function AdminPage() {
   // Form Pesanan
   const [orderCustomer, setOrderCustomer] = useState("");
   const [orderMode, setOrderMode] = useState<FulfillmentMode>("Pickup");
-  const [orderTotal, setOrderTotal] = useState("24000");
+  const [orderTotal, setOrderTotal] = useState("");
 
   function notify(msg: string) {
     setToast(msg);
-    setTimeout(() => setToast(""), 3000);
+    setTimeout(() => setToast(""), 4000);
+  }
+
+  /** Semua panggilan admin lewat sini: gagal selalu terlihat, sesi habis kembali ke layar PIN. */
+  const api = useCallback(async (url: string, init?: RequestInit) => {
+    const res = await fetch(url, { cache: "no-store", ...init });
+    const json = await res.json().catch(() => ({}));
+    if (res.status === 401) setUnlocked(false);
+    if (!res.ok || json.ok === false) throw new Error(json.error || `Gagal (${res.status})`);
+    return json;
+  }, []);
+
+  const send = (url: string, method: string, body?: unknown) =>
+    api(url, {
+      method,
+      headers: { "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+
+  const loadCatalog = useCallback(async () => {
+    const [p, s] = await Promise.all([api("/api/products"), api("/api/settings")]);
+    setMenu(p.data);
+    setSettings(s.data);
+  }, [api]);
+
+  const loadReport = useCallback(async () => {
+    const range = `?from=${from}&to=${to}`;
+    const [o, l] = await Promise.all([api(`/api/orders${range}`), api(`/api/ledger${range}`)]);
+    setOrders(o.data);
+    setLedger(l.data);
+  }, [api, from, to]);
+
+  /** Jalankan aksi tulis, lalu muat ulang dari database. */
+  async function run(action: () => Promise<unknown>, success: string) {
+    setBusy(true);
+    try {
+      await action();
+      await Promise.all([loadCatalog(), loadReport()]);
+      notify(success);
+      return true;
+    } catch (e) {
+      notify(`Gagal: ${(e as Error).message}`);
+      return false;
+    } finally {
+      setBusy(false);
+    }
   }
 
   useEffect(() => {
-    try {
-      const m = localStorage.getItem(MENU_STORAGE_KEY);
-      if (m) {
-        const parsed = JSON.parse(m) as MenuProduct[];
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          setMenu(parsed.map((item) => ({ ...item, type: inferProductType(item) })));
-        }
-      }
-      const o = localStorage.getItem(ORDERS_STORAGE_KEY);
-      if (o) setOrders(JSON.parse(o));
-      const s = localStorage.getItem(SETTINGS_STORAGE_KEY);
-      if (s) setSettings({ ...DEFAULT_SETTINGS, ...JSON.parse(s) });
-    } catch {
-      // ignore
-    }
-
-    (async () => {
-      try {
-        const [pRes, oRes] = await Promise.all([
-          fetch("/api/products"),
-          fetch("/api/orders"),
-        ]);
-        const pJson = await pRes.json();
-        const oJson = await oRes.json();
-
-        if (pJson.source === "supabase" && Array.isArray(pJson.data) && pJson.data.length > 0) {
-          const mapped: MenuProduct[] = pJson.data.map((r: Record<string, unknown>) => {
-            const base: MenuProduct = {
-              id: String(r.id),
-              name: String(r.name),
-              type: (r.type as ProductType) || "Minuman",
-              category: (r.category as ProductCategory) || "Best Seller",
-              description: String(r.description || ""),
-              priceIdr: Number(r.price_idr || 0),
-              imageUrl: String(r.image_url || DEFAULT_MENU[0].imageUrl),
-              variants: Array.isArray(r.variants) ? (r.variants as string[]) : ["Cup Regular"],
-              addons: Array.isArray(r.addons) ? (r.addons as MenuProduct["addons"]) : [],
-              available: Boolean(r.available ?? true),
-            };
-            return { ...base, type: inferProductType(base) };
-          });
-          setMenu(mapped);
-          localStorage.setItem(MENU_STORAGE_KEY, JSON.stringify(mapped));
-        }
-
-        if (oJson.source === "supabase" && Array.isArray(oJson.data) && oJson.data.length > 0) {
-          const mappedOrders: OrderRecord[] = oJson.data.map((r: Record<string, unknown>) => ({
-            id: String(r.id),
-            customerName: String(r.customer_name || "Pelanggan"),
-            customerPhone: String(r.customer_phone || ""),
-            mode: (r.mode as FulfillmentMode) || "Pickup",
-            items: Array.isArray(r.items) ? (r.items as CheckoutItem[]) : [],
-            totalIdr: Number(r.total_idr || 0),
-            status: (r.status as OrderRecord["status"]) || "Baru",
-            notes: String(r.notes || ""),
-          }));
-          setOrders(mappedOrders);
-          localStorage.setItem(ORDERS_STORAGE_KEY, JSON.stringify(mappedOrders));
-        }
-
-        setSyncStatus(
-          pJson.source === "supabase" || oJson.source === "supabase"
-            ? "Supabase Terhubung"
-            : "Mode Lokal"
-        );
-      } catch {
-        setSyncStatus("Mode Lokal");
-      }
-    })();
+    fetch("/api/admin/session")
+      .then((r) => r.json())
+      .then((j) => setUnlocked(Boolean(j.ok)))
+      .catch(() => {});
   }, []);
+
+  useEffect(() => {
+    if (!unlocked) return;
+    loadCatalog().catch((e) => notify(`Gagal: ${e.message}`));
+  }, [unlocked, loadCatalog]);
+
+  useEffect(() => {
+    if (!unlocked) return;
+    const refresh = () =>
+      loadReport()
+        .then(() => setSyncStatus(`Diperbarui ${new Date().toLocaleTimeString("id-ID")}`))
+        .catch(() => setSyncStatus("Gagal memuat data"));
+    refresh();
+    const timer = setInterval(refresh, 30_000); // pesanan baru muncul otomatis
+    return () => clearInterval(timer);
+  }, [unlocked, loadReport]);
 
   const kitchen = useMemo(
     () =>
@@ -193,113 +202,58 @@ export default function AdminPage() {
 
   const filteredAdminMenu = useMemo(() => {
     if (adminTypeFilter === "Semua") return menu;
-    return menu.filter((item) => inferProductType(item) === adminTypeFilter);
+    return menu.filter((item) => item.type === adminTypeFilter);
   }, [menu, adminTypeFilter]);
 
+  // Omzet hanya dari pesanan berstatus Selesai.
+  const completed = useMemo(() => orders.filter((o) => o.status === "Selesai"), [orders]);
+
   const productAnalytics = useMemo(() => {
-    const totalRevenue = orders.reduce((s, o) => s + o.totalIdr, 0) || 1;
-    return menu.map((prod) => {
-      let qtySold = 0;
-      let revenueIdr = 0;
-      orders.forEach((ord) => {
-        (ord.items || [])
-          .filter((it) => it.name.toLowerCase() === prod.name.toLowerCase())
-          .forEach((it) => {
-            qtySold += it.qty || 1;
-            revenueIdr += (it.unitPriceIdr || prod.priceIdr) * (it.qty || 1);
-          });
-      });
-      if (revenueIdr === 0 && orders.length > 0) {
-        revenueIdr = Math.round(prod.priceIdr * (prod.available ? 1.5 : 0));
-        qtySold = prod.available ? 2 : 0;
-      }
-      const sharePct = Math.min(100, Math.round((revenueIdr / totalRevenue) * 100));
-      return {
-        id: prod.id,
-        name: prod.name,
-        type: inferProductType(prod),
-        category: prod.category,
-        available: prod.available,
-        priceIdr: prod.priceIdr,
-        qtySold,
-        revenueIdr,
-        sharePct,
-      };
-    });
-  }, [menu, orders]);
+    const items = completed.flatMap((o) => o.items);
+    const totalSales = items.reduce((s, i) => s + i.unitPriceIdr * i.qty, 0) || 1;
+    return menu
+      .map((prod) => {
+        const sold = items.filter((i) => i.productId === prod.id);
+        const qtySold = sold.reduce((s, i) => s + i.qty, 0);
+        const revenueIdr = sold.reduce((s, i) => s + i.unitPriceIdr * i.qty, 0);
+        return { ...prod, qtySold, revenueIdr, sharePct: Math.round((revenueIdr / totalSales) * 100) };
+      })
+      .sort((a, b) => b.revenueIdr - a.revenueIdr);
+  }, [menu, completed]);
 
   const modeBreakdown = useMemo(() => {
-    const modes: FulfillmentMode[] = ["Pickup", "Delivery", "Pre-Order"];
-    const maxVal = Math.max(
-      1,
-      ...modes.map((m) =>
-        orders.filter((o) => o.mode === m).reduce((s, o) => s + o.totalIdr, 0)
-      )
-    );
-    return modes.map((m) => {
-      const list = orders.filter((o) => o.mode === m);
-      const total = list.reduce((s, o) => s + o.totalIdr, 0);
-      return { mode: m, count: list.length, total, pct: Math.round((total / maxVal) * 100) };
+    const rows = (["Pickup", "Delivery", "Pre-Order"] as FulfillmentMode[]).map((mode) => {
+      const list = completed.filter((o) => o.mode === mode);
+      return { mode, count: list.length, total: list.reduce((s, o) => s + o.total_idr, 0) };
     });
-  }, [orders]);
+    const max = Math.max(1, ...rows.map((r) => r.total));
+    return rows.map((r) => ({ ...r, pct: Math.round((r.total / max) * 100) }));
+  }, [completed]);
 
-  function persistMenuLocal(next: MenuProduct[]) {
-    setMenu(next);
-    try {
-      localStorage.setItem(MENU_STORAGE_KEY, JSON.stringify(next));
-    } catch {
-      // ignore
-    }
-  }
-
-  function persistOrdersLocal(next: OrderRecord[]) {
-    setOrders(next);
-    try {
-      localStorage.setItem(ORDERS_STORAGE_KEY, JSON.stringify(next));
-    } catch {
-      // ignore
-    }
-  }
+  const income = ledger.filter((l) => l.type === "income").reduce((s, l) => s + l.amount_idr, 0);
+  const expense = ledger.filter((l) => l.type === "expense").reduce((s, l) => s + l.amount_idr, 0);
+  const pending = orders.filter((o) => o.status === "Baru" || o.status === "Diproses").length;
 
   async function importPosterCatalog() {
     setImportingCatalog(true);
-    try {
-      const normalized = RIPI_POSTER_CATALOG.map((item) => ({
-        ...item,
-        type: inferProductType(item),
-      }));
-      persistMenuLocal(normalized);
-      await Promise.all(
-        normalized.map((item) =>
-          fetch("/api/products", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(item),
-          }).catch(() => null)
-        )
-      );
-      notify(`Berhasil import ${normalized.length} menu poster`);
-    } finally {
-      setImportingCatalog(false);
-    }
+    await run(
+      () => send("/api/products?onlyNew=1", "POST", RIPI_POSTER_CATALOG),
+      "Katalog diimport (menu yang sudah ada tidak ditimpa)"
+    );
+    setImportingCatalog(false);
   }
 
   async function uploadAsset(file: File, folder: "menu" | "logo", onDone: (url: string) => void) {
     setUploading(true);
     try {
       const fd = new FormData();
-      fd.append("file", file);
+      fd.append("file", await shrink(file), file.name);
       fd.append("folder", folder);
-      const res = await fetch("/api/upload", { method: "POST", body: fd });
-      const data = await res.json();
-      if (data?.url) {
-        onDone(data.url);
-        notify(
-          data.source === "supabase-storage"
-            ? "Foto masuk CDN Supabase Storage"
-            : "Foto tersimpan (mode lokal)"
-        );
-      }
+      const data = await api("/api/upload", { method: "POST", body: fd });
+      onDone(data.url);
+      notify("Foto terunggah. Jangan lupa tekan Simpan.");
+    } catch (e) {
+      notify(`Gagal: ${(e as Error).message}`);
     } finally {
       setUploading(false);
     }
@@ -307,22 +261,26 @@ export default function AdminPage() {
 
   function saveSettings(e: React.FormEvent) {
     e.preventDefault();
+    run(() => send("/api/settings", "PUT", settings), "Pengaturan toko tersimpan");
+  }
+
+  async function handleUnlock(e: React.FormEvent) {
+    e.preventDefault();
+    setErrorMsg("");
     try {
-      localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
-      notify("Pengaturan toko tersimpan");
-    } catch {
-      // ignore
+      await send("/api/admin/session", "POST", { pin });
+      setPin("");
+      setUnlocked(true);
+    } catch (err) {
+      setErrorMsg((err as Error).message);
     }
   }
 
-  function handleUnlock(e: React.FormEvent) {
-    e.preventDefault();
-    if (!pin.trim()) {
-      setErrorMsg("Masukkan PIN admin terlebih dahulu.");
-      return;
-    }
-    setErrorMsg("");
-    setUnlocked(true);
+  async function logout() {
+    await fetch("/api/admin/session", { method: "DELETE" });
+    setUnlocked(false);
+    setOrders([]);
+    setLedger([]);
   }
 
   function resetMenuForm() {
@@ -333,14 +291,14 @@ export default function AdminPage() {
     setMenuPrice("18000");
     setMenuDesc("");
     setMenuImage("");
-    setMenuVariants("Cup Regular, Cup Jumbo");
+    setMenuVariants("Cup Regular, Cup Jumbo (+Rp 7.000)");
     setMenuAvailable(true);
   }
 
   function startEditMenu(item: MenuProduct) {
     setEditingId(item.id);
     setMenuName(item.name);
-    setMenuType(inferProductType(item));
+    setMenuType(item.type);
     setMenuCategory(item.category);
     setMenuPrice(String(item.priceIdr));
     setMenuDesc(item.description);
@@ -353,217 +311,138 @@ export default function AdminPage() {
   async function handleSaveMenu(e: React.FormEvent) {
     e.preventDefault();
     if (!menuName.trim()) return;
-    const priceIdr = Math.max(0, Number(menuPrice) || 0);
-    const variants = menuVariants
-      .split(",")
-      .map((v) => v.trim())
-      .filter(Boolean);
-
+    const priceIdr = Math.max(0, Math.round(Number(menuPrice) || 0));
+    const variants = menuVariants.split(",").map((v) => v.trim()).filter(Boolean);
     const existing = menu.find((r) => r.id === editingId);
-    const target: MenuProduct = editingId
-      ? {
-          ...(existing || DEFAULT_MENU[0]),
-          id: editingId,
-          name: menuName.trim(),
-          type: menuType,
-          category: menuCategory,
-          priceIdr,
-          description: menuDesc.trim() || "Menu segar Es Teler Creamy Ripi.",
-          imageUrl: menuImage.trim() || DEFAULT_MENU[0].imageUrl,
-          variants: variants.length ? variants : ["Cup Regular"],
-          available: menuAvailable,
-        }
-      : {
-          id: `menu-${Date.now()}`,
-          name: menuName.trim(),
-          type: menuType,
-          category: menuCategory,
-          priceIdr,
-          description: menuDesc.trim() || "Menu segar Es Teler Creamy Ripi.",
-          imageUrl: menuImage.trim() || DEFAULT_MENU[0].imageUrl,
-          variants: variants.length ? variants : ["Cup Regular"],
-          addons: menuType === "Minuman" ? [{ name: "Extra Keju", priceIdr: 4000 }] : [],
-          available: menuAvailable,
-        };
-
-    const next = editingId
-      ? menu.map((row) => (row.id === editingId ? target : row))
-      : [target, ...menu];
-
-    persistMenuLocal(next);
-    resetMenuForm();
-    notify(editingId ? "Menu diperbarui" : "Menu ditambahkan");
-
-    try {
-      await fetch("/api/products", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(target),
-      });
-    } catch {
-      // ignore
-    }
+    const target: MenuProduct = {
+      ...existing,
+      id: existing?.id ?? `menu-${Date.now()}`,
+      name: menuName.trim(),
+      type: menuType,
+      category: menuCategory,
+      priceIdr,
+      description: menuDesc.trim(),
+      imageUrl: menuImage.trim() || RIPI_POSTER_CATALOG[0].imageUrl,
+      variants,
+      addons: existing?.addons ?? (menuType === "Minuman" ? [{ name: "Extra Keju", priceIdr: 4000 }] : []),
+      available: menuAvailable,
+    };
+    const ok = await run(
+      () => send("/api/products", "POST", target),
+      existing ? "Menu diperbarui" : "Menu ditambahkan"
+    );
+    if (ok) resetMenuForm(); // isian dipertahankan bila gagal
   }
 
-  async function deleteMenu(id: string) {
-    persistMenuLocal(menu.filter((row) => row.id !== id));
-    notify("Menu dihapus");
-    try {
-      await fetch(`/api/products?id=${encodeURIComponent(id)}`, { method: "DELETE" });
-    } catch {
-      // ignore
-    }
+  function toggleAvailable(item: MenuProduct) {
+    run(
+      () => send("/api/products", "POST", { ...item, available: !item.available }),
+      `${item.name}: ${item.available ? "Habis" : "Tersedia"}`
+    );
+  }
+
+  function deleteMenu(item: MenuProduct) {
+    if (!window.confirm(`Hapus "${item.name}"? Untuk stok kosong, cukup tandai Habis.`)) return;
+    run(() => send(`/api/products?id=${encodeURIComponent(item.id)}`, "DELETE"), "Menu dihapus");
   }
 
   async function addOrder(e: React.FormEvent) {
     e.preventDefault();
-    if (!orderCustomer.trim()) return;
-    const totalIdr = Math.max(0, Number(orderTotal) || 0);
-    const record: OrderRecord = {
-      id: `RIPI-${Date.now().toString().slice(-4)}`,
-      customerName: orderCustomer.trim(),
-      mode: orderMode,
-      items: [{ name: menu[0]?.name || "Teler Creamy Reguler", unitPriceIdr: totalIdr, qty: 1 }],
-      totalIdr,
-      status: "Baru",
-    };
-    persistOrdersLocal([record, ...orders]);
-    setOrderCustomer("");
-    setOrderTotal("24000");
-    try {
-      await fetch("/api/orders", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(record),
-      });
-    } catch {
-      // ignore
+    const ok = await run(
+      () =>
+        send("/api/orders", "POST", {
+          customerName: orderCustomer,
+          mode: orderMode,
+          manualTotalIdr: Math.max(0, Math.round(Number(orderTotal) || 0)),
+        }),
+      "Order ditambahkan (lihat rentang Hari ini)"
+    );
+    if (ok) {
+      setOrderCustomer("");
+      setOrderTotal("");
     }
   }
 
-  async function nextStatus(id: string) {
-    const flow: Record<OrderRecord["status"], OrderRecord["status"]> = {
-      Baru: "Diproses",
-      Diproses: "Selesai",
-      Selesai: "Baru",
-    };
-    let updatedRow: OrderRecord | undefined;
-    const next = orders.map((row) => {
-      if (row.id === id) {
-        updatedRow = { ...row, status: flow[row.status] };
-        return updatedRow;
-      }
-      return row;
-    });
-    persistOrdersLocal(next);
-    if (updatedRow) {
-      try {
-        await fetch("/api/orders", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(updatedRow),
-        });
-      } catch {
-        // ignore
-      }
+  function setStatus(order: OrderRecord, status: OrderStatus) {
+    if (status === "Batal" && !window.confirm(`Batalkan pesanan ${order.id}?`)) return;
+    run(() => send("/api/orders", "PATCH", { id: order.id, status }), `${order.id}: ${status}`);
+  }
+
+  async function addExpense(e: React.FormEvent) {
+    e.preventDefault();
+    const ok = await run(
+      () =>
+        send("/api/ledger", "POST", {
+          date: expDate, category: expCategory, amountIdr: Number(expAmount), notes: expNotes,
+        }),
+      "Pengeluaran dicatat"
+    );
+    if (ok) {
+      setExpAmount("");
+      setExpNotes("");
     }
   }
 
-  async function deleteOrder(id: string) {
-    persistOrdersLocal(orders.filter((row) => row.id !== id));
-    try {
-      await fetch(`/api/orders?id=${encodeURIComponent(id)}`, { method: "DELETE" });
-    } catch {
-      // ignore
-    }
+  function deleteExpense(id: string) {
+    if (!window.confirm("Hapus catatan pengeluaran ini?")) return;
+    run(() => send(`/api/ledger?id=${id}`, "DELETE"), "Pengeluaran dihapus");
   }
+
+  const fileStem = `ripi-${from}_${to}`;
 
   function exportCsv() {
-    const header = "id,customerName,mode,totalIdr,status";
-    const rows = orders.map(
-      (o) => `${o.id},"${o.customerName}",${o.mode},${o.totalIdr},${o.status}`
-    );
-    const blob = new Blob([[header, ...rows].join("\n")], { type: "text/csv;charset=utf-8;" });
+    const rows = [
+      ["Kode", "Waktu (WIB)", "Pelanggan", "No HP", "Mode", "Total", "Status"],
+      ...orders.map((o) => [o.id, wibTime(o.created_at), o.customer_name, o.customer_phone, o.mode, o.total_idr, o.status]),
+    ];
+    const blob = new Blob(["\uFEFF" + rows.map((r) => r.map(csvCell).join(",")).join("\n")], {
+      type: "text/csv;charset=utf-8;",
+    });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = "laporan-ripi.csv";
+    a.download = `${fileStem}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   }
 
-  function exportXlsx() {
+  async function exportXlsx() {
+    const XLSX = await import("xlsx"); // hanya dimuat saat diperlukan
     const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(
-      wb,
-      XLSX.utils.json_to_sheet(
-        orders.map((o) => ({
-          ID: o.id,
-          Pelanggan: o.customerName,
-          Mode: o.mode,
-          Total_IDR: o.totalIdr,
-          Status: o.status,
-        }))
-      ),
-      "Pesanan"
-    );
-    XLSX.utils.book_append_sheet(
-      wb,
-      XLSX.utils.json_to_sheet(
-        productAnalytics.map((p) => ({
-          Produk: p.name,
-          Tipe: p.type,
-          Kategori: p.category,
-          Harga_IDR: p.priceIdr,
-          Terjual_Estimasi: p.qtySold,
-          Omzet_Estimasi_IDR: p.revenueIdr,
-          Kontribusi_Pct: p.sharePct,
-          Status: p.available ? "Aktif" : "Habis",
-        }))
-      ),
-      "Analisis_Produk"
-    );
-    XLSX.writeFile(wb, "laporan-es-teler-ripi.xlsx");
+    const sheet = (name: string, rows: object[]) =>
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), name);
+    sheet("Pesanan", orders.map((o) => ({
+      Kode: o.id, Waktu_WIB: wibTime(o.created_at), Pelanggan: o.customer_name,
+      Mode: o.mode, Total_IDR: o.total_idr, Status: o.status,
+    })));
+    sheet("Pembukuan", ledger.map((l) => ({
+      Tanggal: l.entry_date, Jenis: l.type === "income" ? "Pemasukan" : "Pengeluaran",
+      Kategori: l.category, Nominal_IDR: l.amount_idr, Catatan: l.notes,
+    })));
+    sheet("Produk", productAnalytics.map((p) => ({
+      Produk: p.name, Tipe: p.type, Terjual: p.qtySold, Omzet_IDR: p.revenueIdr,
+    })));
+    XLSX.writeFile(wb, `${fileStem}.xlsx`);
   }
 
   function exportPdfReport() {
-    const totalRev = orders.reduce((s, o) => s + o.totalIdr, 0);
     const win = window.open("", "_blank");
-    if (!win) return;
-    win.document.write(`
-      <html>
-        <head>
-          <title>Laporan ${settings.brandName}</title>
-          <style>
-            body { font-family: Arial, sans-serif; padding: 24px; color: #2A1C1D; }
-            h1 { color: #8B1E24; margin-bottom: 4px; }
-            table { width: 100%; border-collapse: collapse; margin-top: 14px; font-size: 13px; }
-            th, td { border: 1px solid #ddd; padding: 8px; text-align: left; }
-            th { background: #FAF7F2; }
-          </style>
-        </head>
-        <body>
-          <h1>Laporan ${settings.brandName}</h1>
-          <p>Total Order: ${orders.length} • Estimasi Omzet: ${formatIdr(totalRev)}</p>
-          <table>
-            <thead><tr><th>ID</th><th>Pelanggan</th><th>Mode</th><th>Total</th><th>Status</th></tr></thead>
-            <tbody>
-              ${orders
-                .map(
-                  (o) =>
-                    `<tr><td>${o.id}</td><td>${o.customerName}</td><td>${o.mode}</td><td>${formatIdr(o.totalIdr)}</td><td>${o.status}</td></tr>`
-                )
-                .join("")}
-            </tbody>
-          </table>
-          <script>window.onload = () => { window.print(); };</script>
-        </body>
-      </html>
-    `);
+    if (!win) return notify("Izinkan pop-up untuk mencetak PDF.");
+    const rows = orders
+      .map((o) => `<tr>${[o.id, wibTime(o.created_at), o.customer_name, o.mode, formatIdr(o.total_idr), o.status]
+        .map((c) => `<td>${escapeHtml(c)}</td>`).join("")}</tr>`)
+      .join("");
+    const title = `Laporan ${escapeHtml(settings.brandName)} (${from} s/d ${to})`;
+    win.document.write(`<!doctype html><html><head><title>${title}</title><style>
+      body{font-family:Arial,sans-serif;padding:24px;color:#2A1C1D}h1{color:#8B1E24;font-size:20px}
+      table{width:100%;border-collapse:collapse;font-size:12px}th,td{border:1px solid #ddd;padding:6px;text-align:left}
+      </style></head><body><h1>${title}</h1>
+      <p>Pemasukan: ${formatIdr(income)} • Pengeluaran: ${formatIdr(expense)} • Selisih: ${income < expense ? "-" : ""}${formatIdr(Math.abs(income - expense))}</p>
+      <table><thead><tr><th>Kode</th><th>Waktu</th><th>Pelanggan</th><th>Mode</th><th>Total</th><th>Status</th></tr></thead>
+      <tbody>${rows}</tbody></table></body></html>`);
     win.document.close();
+    win.print();
   }
-
-  const totalRevenue = orders.reduce((sum, item) => sum + item.totalIdr, 0);
 
   return (
     <div className="min-h-screen flex flex-col bg-[#FAF7F2] text-[#2A1C1D]">
@@ -584,6 +463,11 @@ export default function AdminPage() {
               </p>
             </div>
           </div>
+          {unlocked && (
+            <button type="button" onClick={logout} className="ml-auto shrink-0 text-xs underline">
+              Keluar
+            </button>
+          )}
           <Link
             href="/"
             className="shrink-0 text-xs px-3.5 py-2 rounded-full border border-[#E4DCD0] bg-white font-semibold"
@@ -595,7 +479,7 @@ export default function AdminPage() {
 
       <main className="flex-1 max-w-6xl w-full mx-auto px-4 py-6 space-y-5">
         {toast && (
-          <div className="rounded-xl bg-[#2A1C1D] text-white text-xs px-4 py-2.5">
+          <div role="status" className="fixed bottom-4 left-4 right-4 z-30 sm:left-auto rounded-xl bg-[#2A1C1D] text-white text-xs px-4 py-2.5 shadow-lg">
             {toast}
           </div>
         )}
@@ -626,25 +510,42 @@ export default function AdminPage() {
           </form>
         ) : (
           <>
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              {([["Hari ini", 0], ["7 hari", 6], ["30 hari", 29]] as const).map(([label, n]) => (
+                <button
+                  key={label}
+                  type="button"
+                  onClick={() => { setFrom(daysAgo(n)); setTo(daysAgo(0)); }}
+                  className={`px-3.5 py-2 rounded-full font-semibold border ${
+                    from === daysAgo(n) && to === daysAgo(0)
+                      ? "bg-[#2A1C1D] text-white border-[#2A1C1D]"
+                      : "bg-white border-[#E4DCD0]"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+              <input type="date" aria-label="Dari tanggal" value={from} max={to}
+                onChange={(e) => e.target.value && setFrom(e.target.value)}
+                className="rounded-xl border border-[#E4DCD0] px-3 py-1.5 bg-white" />
+              <span>s/d</span>
+              <input type="date" aria-label="Sampai tanggal" value={to} min={from}
+                onChange={(e) => e.target.value && setTo(e.target.value)}
+                className="rounded-xl border border-[#E4DCD0] px-3 py-1.5 bg-white" />
+            </div>
+
             <section className="grid grid-cols-2 md:grid-cols-4 gap-3.5">
-              <div className="bg-white border border-[#E4DCD0] rounded-2xl p-4">
-                <p className="text-xs text-[#584140]">Jumlah Menu</p>
-                <p className="text-2xl font-bold mt-1">{menu.length}</p>
-              </div>
-              <div className="bg-white border border-[#E4DCD0] rounded-2xl p-4">
-                <p className="text-xs text-[#584140]">Total Order</p>
-                <p className="text-2xl font-bold mt-1">{orders.length}</p>
-              </div>
-              <div className="bg-white border border-[#E4DCD0] rounded-2xl p-4">
-                <p className="text-xs text-[#584140]">Estimasi Omzet</p>
-                <p className="text-2xl font-bold mt-1">{formatIdr(totalRevenue)}</p>
-              </div>
-              <div className="bg-white border border-[#E4DCD0] rounded-2xl p-4">
-                <p className="text-xs text-[#584140]">Produk Terbaik</p>
-                <p className="text-sm font-bold mt-2 truncate">
-                  {[...productAnalytics].sort((a, b) => b.revenueIdr - a.revenueIdr)[0]?.name || "-"}
-                </p>
-              </div>
+              {[
+                ["Pesanan perlu diproses", String(pending)],
+                ["Pemasukan", formatIdr(income)],
+                ["Pengeluaran", formatIdr(expense)],
+                ["Selisih", (income < expense ? "-" : "") + formatIdr(Math.abs(income - expense))],
+              ].map(([label, value]) => (
+                <div key={label} className="bg-white border border-[#E4DCD0] rounded-2xl p-4">
+                  <p className="text-xs text-[#584140]">{label}</p>
+                  <p className="text-xl sm:text-2xl font-bold mt-1">{value}</p>
+                </div>
+              ))}
             </section>
 
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -654,6 +555,7 @@ export default function AdminPage() {
                     ["menu", "Menu"],
                     ["analytics", "Grafik & Analisis"],
                     ["orders", "Pesanan"],
+                    ["ledger", "Pembukuan"],
                     ["settings", "Pengaturan"],
                   ] as const
                 ).map(([key, label]) => (
@@ -703,7 +605,7 @@ export default function AdminPage() {
                   <div>
                     <h2 className="font-bold text-sm">Katalog Poster RiPi Food</h2>
                     <p className="text-xs text-[#584140]">
-                      Import sekaligus {RIPI_POSTER_CATALOG.length} menu (Minuman & Makanan) ke toko & Supabase.
+                      Menambahkan menu poster yang belum ada. Menu yang sudah diedit tidak ditimpa.
                     </p>
                   </div>
                   <button
@@ -772,6 +674,7 @@ export default function AdminPage() {
                         className="hidden"
                         onChange={(e) => {
                           const f = e.target.files?.[0];
+                          e.target.value = "";
                           if (f) uploadAsset(f, "menu", (url) => setMenuImage(url));
                         }}
                       />
@@ -794,7 +697,7 @@ export default function AdminPage() {
 
                     <input
                       type="text"
-                      placeholder="Varian (pisah koma)"
+                      placeholder="Varian, pisah koma. Tambahan harga: Jumbo (+Rp 7.000)"
                       value={menuVariants}
                       onChange={(e) => setMenuVariants(e.target.value)}
                       className="w-full rounded-xl border border-[#E4DCD0] px-3 py-2 text-sm"
@@ -817,6 +720,7 @@ export default function AdminPage() {
                     <div className="flex gap-2">
                       <button
                         type="submit"
+                        disabled={busy}
                         className="flex-1 py-2.5 rounded-full bg-[#8B1E24] text-white text-sm font-semibold"
                       >
                         {editingId ? "Simpan Perubahan" : "Tambah Menu"}
@@ -859,7 +763,7 @@ export default function AdminPage() {
                     {filteredAdminMenu.map((item) => (
                       <div
                         key={item.id}
-                        className="bg-white border border-[#E4DCD0] rounded-2xl p-3 flex items-center justify-between gap-3"
+                        className="bg-white border border-[#E4DCD0] rounded-2xl p-3 flex flex-wrap items-center justify-between gap-3"
                       >
                         <div className="flex items-center gap-3 min-w-0">
                           <img
@@ -870,13 +774,21 @@ export default function AdminPage() {
                           <div className="min-w-0">
                             <p className="font-bold text-sm truncate">{item.name}</p>
                             <p className="text-xs text-[#584140]">
-                              {inferProductType(item)} • {item.category} •{" "}
+                              {item.type} • {item.category} •{" "}
                               {formatIdr(item.priceIdr)} •{" "}
                               {item.available ? "Aktif" : "Habis"}
                             </p>
                           </div>
                         </div>
                         <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => toggleAvailable(item)}
+                            className="px-3 py-1.5 rounded-full text-xs border border-[#E4DCD0]"
+                          >
+                            {item.available ? "Tandai Habis" : "Tandai Ada"}
+                          </button>
                           <button
                             type="button"
                             onClick={() => startEditMenu(item)}
@@ -886,7 +798,7 @@ export default function AdminPage() {
                           </button>
                           <button
                             type="button"
-                            onClick={() => deleteMenu(item.id)}
+                            onClick={() => deleteMenu(item)}
                             className="px-3 py-1.5 rounded-full text-xs bg-[#8B1E24]/10 text-[#8B1E24] font-semibold"
                           >
                             Hapus
@@ -902,7 +814,7 @@ export default function AdminPage() {
             {tab === "analytics" && (
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
                 <section className="bg-white border border-[#E4DCD0] rounded-2xl p-5 space-y-4">
-                  <h2 className="font-bold text-base">Grafik Omzet per Mode Pesanan</h2>
+                  <h2 className="font-bold text-base">Omzet per Mode Pesanan (Selesai)</h2>
                   <div className="space-y-3">
                     {modeBreakdown.map((m) => (
                       <div key={m.mode} className="space-y-1">
@@ -915,7 +827,7 @@ export default function AdminPage() {
                         <div className="h-3 rounded-full bg-[#FAF7F2] overflow-hidden border border-[#E4DCD0]">
                           <div
                             className="h-full bg-[#8B1E24] rounded-full"
-                            style={{ width: `${Math.max(6, m.pct)}%` }}
+                            style={{ width: `${m.pct}%` }}
                           />
                         </div>
                       </div>
@@ -942,13 +854,13 @@ export default function AdminPage() {
                             {p.type} • {p.category} • {formatIdr(p.priceIdr)}
                           </span>
                           <span>
-                            Est. {p.qtySold} cup • {formatIdr(p.revenueIdr)}
+                            {p.qtySold} terjual • {formatIdr(p.revenueIdr)}
                           </span>
                         </div>
                         <div className="h-2 rounded-full bg-[#FAF7F2] overflow-hidden">
                           <div
                             className="h-full bg-[#8B1E24]"
-                            style={{ width: `${Math.max(5, p.sharePct)}%` }}
+                            style={{ width: `${p.sharePct}%` }}
                           />
                         </div>
                       </div>
@@ -998,34 +910,105 @@ export default function AdminPage() {
                 </form>
 
                 <div className="bg-white border border-[#E4DCD0] rounded-2xl p-4 divide-y divide-[#E4DCD0]">
+                  {orders.length === 0 && (
+                    <p className="text-sm text-[#584140] py-3">Belum ada pesanan pada rentang tanggal ini.</p>
+                  )}
                   {orders.map((order) => (
-                    <div
-                      key={order.id}
-                      className="py-3 flex flex-wrap items-center justify-between gap-2 text-sm"
-                    >
-                      <div>
+                    <div key={order.id} className="py-3 flex flex-wrap items-start justify-between gap-3 text-sm">
+                      <div className="min-w-0 space-y-0.5">
                         <p className="font-semibold">
-                          {order.id} • {order.customerName}
+                          {order.customer_name} • {formatIdr(order.total_idr)}
                         </p>
                         <p className="text-xs text-[#584140]">
-                          {order.mode} • {formatIdr(order.totalIdr)}
+                          {order.id} • {wibTime(order.created_at)} • {order.mode}
+                          {order.is_preorder && order.mode !== "Pre-Order" ? " (Pre-Order)" : ""}
                         </p>
+                        {order.items.map((i, n) => (
+                          <p key={n} className="text-xs">
+                            {i.qty}× {i.name} {[i.variant, ...(i.addons || [])].filter(Boolean).join(", ")}
+                          </p>
+                        ))}
+                        {order.address && <p className="text-xs">Alamat: {order.address}</p>}
+                        {order.notes && <p className="text-xs">Catatan: {order.notes}</p>}
+                        {order.customer_phone && (
+                          <a
+                            href={`https://wa.me/${normalizeWaMe(order.customer_phone)}`}
+                            target="_blank" rel="noopener noreferrer"
+                            className="text-xs underline text-[#8B1E24]"
+                          >
+                            Chat {order.customer_phone}
+                          </a>
+                        )}
                       </div>
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => nextStatus(order.id)}
-                          className="px-3 py-1.5 rounded-full text-xs font-semibold border border-[#E4DCD0] bg-[#FAF7F2]"
-                        >
-                          Status: {order.status}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => deleteOrder(order.id)}
-                          className="px-3 py-1.5 rounded-full text-xs bg-[#8B1E24]/10 text-[#8B1E24] font-semibold"
-                        >
-                          Hapus
-                        </button>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-semibold">{order.status}</span>
+                        {NEXT_STATUS[order.status] && (
+                          <button
+                            type="button" disabled={busy}
+                            onClick={() => setStatus(order, NEXT_STATUS[order.status]![0])}
+                            className="px-3 py-2 rounded-full text-xs font-semibold bg-[#8B1E24] text-white disabled:opacity-50"
+                          >
+                            {NEXT_STATUS[order.status]![1]}
+                          </button>
+                        )}
+                        {order.status !== "Batal" && (
+                          <button
+                            type="button" disabled={busy}
+                            onClick={() => setStatus(order, "Batal")}
+                            className="px-3 py-2 rounded-full text-xs bg-[#8B1E24]/10 text-[#8B1E24] font-semibold disabled:opacity-50"
+                          >
+                            Batalkan
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {tab === "ledger" && (
+              <div className="space-y-4">
+                <form
+                  onSubmit={addExpense}
+                  className="bg-white border border-[#E4DCD0] rounded-2xl p-4 grid grid-cols-1 sm:grid-cols-5 gap-3"
+                >
+                  <input type="date" required aria-label="Tanggal" value={expDate}
+                    onChange={(e) => setExpDate(e.target.value)}
+                    className="rounded-xl border border-[#E4DCD0] px-3 py-2 text-sm" />
+                  <input type="text" required placeholder="Kategori" value={expCategory}
+                    onChange={(e) => setExpCategory(e.target.value)}
+                    className="rounded-xl border border-[#E4DCD0] px-3 py-2 text-sm" />
+                  <input type="number" required min={1} placeholder="Nominal (IDR)" value={expAmount}
+                    onChange={(e) => setExpAmount(e.target.value)}
+                    className="rounded-xl border border-[#E4DCD0] px-3 py-2 text-sm" />
+                  <input type="text" placeholder="Catatan" value={expNotes}
+                    onChange={(e) => setExpNotes(e.target.value)}
+                    className="rounded-xl border border-[#E4DCD0] px-3 py-2 text-sm" />
+                  <button type="submit" disabled={busy}
+                    className="rounded-full bg-[#8B1E24] text-white text-sm font-semibold py-2 disabled:opacity-50">
+                    + Pengeluaran
+                  </button>
+                </form>
+                <div className="bg-white border border-[#E4DCD0] rounded-2xl p-4 divide-y divide-[#E4DCD0]">
+                  {ledger.length === 0 && (
+                    <p className="text-sm text-[#584140] py-3">Belum ada catatan pada rentang tanggal ini.</p>
+                  )}
+                  {ledger.map((l) => (
+                    <div key={l.id} className="py-3 flex flex-wrap items-center justify-between gap-2 text-sm">
+                      <div>
+                        <p className="font-semibold">{l.category}</p>
+                        <p className="text-xs text-[#584140]">{l.entry_date} {l.notes && `• ${l.notes}`}</p>
+                      </div>
+                      <div className="flex items-center gap-3">
+                        <span className="font-semibold">
+                          {l.type === "income" ? "+" : "-"} {formatIdr(l.amount_idr)}
+                        </span>
+                        {l.type === "expense" && (
+                          <button type="button" onClick={() => deleteExpense(l.id)} className="text-xs underline text-[#8B1E24]">
+                            Hapus
+                          </button>
+                        )}
                       </div>
                     </div>
                   ))}
@@ -1048,6 +1031,7 @@ export default function AdminPage() {
                     className="hidden"
                     onChange={(e) => {
                       const f = e.target.files?.[0];
+                      e.target.value = "";
                       if (f) uploadAsset(f, "logo", (url) => setSettings((s) => ({ ...s, logoUrl: url })));
                     }}
                   />
@@ -1100,6 +1084,17 @@ export default function AdminPage() {
                       className="mt-1 w-full rounded-xl border border-[#E4DCD0] px-3 py-2 text-sm"
                     />
                   </div>
+                  {([["openHourWib", "Jam buka (0-23)"], ["closeHourWib", "Jam tutup (1-24)"]] as const).map(([key, label]) => (
+                    <div key={key}>
+                      <label className="text-xs font-semibold text-[#584140]">{label}</label>
+                      <input
+                        type="number" min={0} max={24}
+                        value={settings[key]}
+                        onChange={(e) => setSettings((s) => ({ ...s, [key]: Number(e.target.value) || 0 }))}
+                        className="mt-1 w-full rounded-xl border border-[#E4DCD0] px-3 py-2 text-sm"
+                      />
+                    </div>
+                  ))}
                   <div>
                     <label className="text-xs font-semibold text-[#584140]">Biaya Kemasan (IDR)</label>
                     <input

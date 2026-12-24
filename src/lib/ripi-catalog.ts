@@ -1,6 +1,8 @@
 import type { MenuProduct } from "./whatsapp-checkout";
 
 function posterCard(title: string, badge: string, bg1: string, bg2: string): string {
+  // "&" mentah membuat SVG tidak valid sehingga gambar rusak.
+  [title, badge] = [title, badge].map((t) => t.replace(/&/g, "&amp;"));
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="800" height="500" viewBox="0 0 800 500">
     <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${bg1}"/><stop offset="100%" stop-color="${bg2}"/></linearGradient></defs>
     <rect width="800" height="500" rx="28" fill="url(#g)"/>
@@ -27,6 +29,7 @@ export const RIPI_POSTER_CATALOG: MenuProduct[] = [
   // Teler Creamy
   {
     id: "teler-reguler",
+    type: "Minuman",
     name: "Teler Creamy Reguler",
     category: "Best Seller",
     description: "Es batu dipisah/digabung (menu Teler Creamy Spesial +Rp 2.000 jika digabung).",
@@ -38,6 +41,7 @@ export const RIPI_POSTER_CATALOG: MenuProduct[] = [
   },
   {
     id: "teler-medium",
+    type: "Minuman",
     name: "Teler Creamy Medium",
     category: "Best Seller",
     description: "Ukuran medium segar, es batu bisa dipisah atau digabung.",
@@ -49,6 +53,7 @@ export const RIPI_POSTER_CATALOG: MenuProduct[] = [
   },
   {
     id: "teler-spesial-alpukat",
+    type: "Minuman",
     name: "Teler Creamy Spesial Alpukat",
     category: "Signature",
     description: "Varian spesial alpukat creamy.",
@@ -60,6 +65,7 @@ export const RIPI_POSTER_CATALOG: MenuProduct[] = [
   },
   {
     id: "teler-spesial-nangka",
+    type: "Minuman",
     name: "Teler Creamy Spesial Nangka",
     category: "Signature",
     description: "Varian spesial nangka manis creamy.",
@@ -71,6 +77,7 @@ export const RIPI_POSTER_CATALOG: MenuProduct[] = [
   },
   {
     id: "teler-jumbo",
+    type: "Minuman",
     name: "Teler Creamy Jumbo",
     category: "Bundle",
     description: "Porsi jumbo box/cup untuk sharing.",
@@ -82,6 +89,7 @@ export const RIPI_POSTER_CATALOG: MenuProduct[] = [
   },
   {
     id: "teler-small-ori",
+    type: "Minuman",
     name: "Teler Creamy Small Ori",
     category: "Best Seller",
     description: "Ukuran kecil original (es batu digabung).",
@@ -93,6 +101,7 @@ export const RIPI_POSTER_CATALOG: MenuProduct[] = [
   },
   {
     id: "teler-small-keju",
+    type: "Minuman",
     name: "Teler Creamy Small Keju",
     category: "Best Seller",
     description: "Ukuran kecil topping keju (es batu digabung).",
@@ -104,12 +113,13 @@ export const RIPI_POSTER_CATALOG: MenuProduct[] = [
   },
   {
     id: "es-teler-jadoel",
+    type: "Minuman",
     name: "Es Teler Jadoel",
     category: "Signature",
     description: "Gula Aren / Gula Putih — Medium Rp 10.000, Large Rp 16.000.",
     priceIdr: 10000,
     imageUrl: posterCard("Teler Jadoel", "JADOEL", "#6E2B1D", "#3B1710"),
-    variants: ["Medium (Rp 10.000)", "Large (Rp 16.000)"],
+    variants: ["Medium", "Large (+Rp 6.000)"],
     addons: [
       { name: "Gula Aren", priceIdr: 1000 },
       { name: "Gula Putih", priceIdr: 1000 },
@@ -118,6 +128,7 @@ export const RIPI_POSTER_CATALOG: MenuProduct[] = [
   },
   {
     id: "es-teler-jadoel-premium-ori",
+    type: "Minuman",
     name: "Es Teler Jadoel Premium Ori",
     category: "Signature",
     description: "Es teler jadoel premium gula putih.",
@@ -129,6 +140,7 @@ export const RIPI_POSTER_CATALOG: MenuProduct[] = [
   },
   {
     id: "avocado-creamy-ori",
+    type: "Minuman",
     name: "Avocado Creamy (Alpucok) Ori Medium",
     category: "Best Seller",
     description: "Alpukat creamy original ukuran medium.",
@@ -140,6 +152,7 @@ export const RIPI_POSTER_CATALOG: MenuProduct[] = [
   },
   {
     id: "avocado-creamy-keju-milo",
+    type: "Minuman",
     name: "Avocado Creamy Medium Keju / Milo",
     category: "Best Seller",
     description: "Alpukat creamy medium dengan Keju atau Milo.",
@@ -151,6 +164,7 @@ export const RIPI_POSTER_CATALOG: MenuProduct[] = [
   },
   {
     id: "avocado-creamy-matcha",
+    type: "Minuman",
     name: "Avocado Creamy Matcha",
     category: "Signature",
     description: "Medium Rp 25.000 • Large Rp 28.000.",
@@ -162,6 +176,7 @@ export const RIPI_POSTER_CATALOG: MenuProduct[] = [
   },
   {
     id: "avocado-creamy-milk-cheese",
+    type: "Minuman",
     name: "Avocado Creamy Milk Cheese",
     category: "Signature",
     description: "Alpukat creamy dengan susu & keju.",
@@ -173,6 +188,7 @@ export const RIPI_POSTER_CATALOG: MenuProduct[] = [
   },
   {
     id: "ubi-ungu-ori",
+    type: "Minuman",
     name: "Ubi Ungu Creamy Original",
     category: "Best Seller",
     description: "Ubi ungu creamy original.",
@@ -184,6 +200,7 @@ export const RIPI_POSTER_CATALOG: MenuProduct[] = [
   },
   {
     id: "ubi-ungu-keju-oreo",
+    type: "Minuman",
     name: "Ubi Ungu Creamy Keju / Oreo",
     category: "Best Seller",
     description: "Ubi ungu creamy dengan Keju atau Oreo.",
@@ -197,6 +214,7 @@ export const RIPI_POSTER_CATALOG: MenuProduct[] = [
   // Dimsum Goreng
   {
     id: "dimsum-ori-saus",
+    type: "Makanan",
     name: "Dimsum Goreng Original (Saus Dimsum)",
     category: "Best Seller",
     description: "3pcs Rp 15.000 • 4pcs Rp 20.000 • 5pcs Rp 24.000.",
@@ -208,6 +226,7 @@ export const RIPI_POSTER_CATALOG: MenuProduct[] = [
   },
   {
     id: "dimsum-ori-chilioil",
+    type: "Makanan",
     name: "Dimsum Goreng Original Chili Oil",
     category: "Signature",
     description: "3pcs Rp 15.000 • 4pcs Rp 20.000 • 5pcs Rp 24.000.",
@@ -219,6 +238,7 @@ export const RIPI_POSTER_CATALOG: MenuProduct[] = [
   },
   {
     id: "dimsum-ori-spicy-mayo",
+    type: "Makanan",
     name: "Dimsum Goreng Ori Spicy Mayo",
     category: "Signature",
     description: "3pcs Rp 18.000 • 4pcs Rp 24.000 • 5pcs Rp 29.000.",
@@ -230,6 +250,7 @@ export const RIPI_POSTER_CATALOG: MenuProduct[] = [
   },
   {
     id: "dimsum-ori-mentai",
+    type: "Makanan",
     name: "Dimsum Goreng Ori Mentai",
     category: "Signature",
     description: "3pcs Rp 21.000 • 4pcs Rp 28.000 • 5pcs Rp 34.000.",
@@ -241,6 +262,7 @@ export const RIPI_POSTER_CATALOG: MenuProduct[] = [
   },
   {
     id: "dimsum-keju-saus",
+    type: "Makanan",
     name: "Dimsum Goreng Keju (Saus Dimsum)",
     category: "Best Seller",
     description: "3pcs Rp 21.000 • 4pcs Rp 28.000 • 5pcs Rp 34.000.",
@@ -252,6 +274,7 @@ export const RIPI_POSTER_CATALOG: MenuProduct[] = [
   },
   {
     id: "dimsum-keju-chilioil",
+    type: "Makanan",
     name: "Dimsum Goreng Keju Chili Oil",
     category: "Signature",
     description: "3pcs Rp 21.000 • 4pcs Rp 28.000 • 5pcs Rp 34.000.",
@@ -263,6 +286,7 @@ export const RIPI_POSTER_CATALOG: MenuProduct[] = [
   },
   {
     id: "dimsum-keju-spicy-mayo",
+    type: "Makanan",
     name: "Dimsum Goreng Keju Spicy Mayo",
     category: "Signature",
     description: "3pcs Rp 24.000 • 4pcs Rp 32.000 • 5pcs Rp 38.000.",
@@ -274,6 +298,7 @@ export const RIPI_POSTER_CATALOG: MenuProduct[] = [
   },
   {
     id: "dimsum-keju-mentai",
+    type: "Makanan",
     name: "Dimsum Goreng Keju Mentai",
     category: "Signature",
     description: "3pcs Rp 27.000 • 4pcs Rp 36.000 • 5pcs Rp 44.000.",
@@ -285,6 +310,7 @@ export const RIPI_POSTER_CATALOG: MenuProduct[] = [
   },
   {
     id: "dimsum-keju-mentai-keju",
+    type: "Makanan",
     name: "Dimsum Goreng Keju Mentai Keju",
     category: "Signature",
     description: "3pcs Rp 30.000 • 4pcs Rp 40.000 • 5pcs Rp 49.000.",
@@ -296,6 +322,7 @@ export const RIPI_POSTER_CATALOG: MenuProduct[] = [
   },
   {
     id: "paket-dimsum-ori-kuah-keju",
+    type: "Makanan",
     name: "Paket Dimsum Ori Kuah Keju",
     category: "Bundle",
     description: "4pcs Rp 22.000 • 5pcs Rp 27.000.",
@@ -307,6 +334,7 @@ export const RIPI_POSTER_CATALOG: MenuProduct[] = [
   },
   {
     id: "paket-dimsum-keju-kuah-keju",
+    type: "Makanan",
     name: "Paket Dimsum Keju Kuah Keju Chili Oil",
     category: "Bundle",
     description: "4pcs Rp 30.000 • 5pcs Rp 37.000.",
@@ -320,6 +348,7 @@ export const RIPI_POSTER_CATALOG: MenuProduct[] = [
   // Crispy Bites
   {
     id: "crispy-choco-nut-crunch",
+    type: "Makanan",
     name: "Choco Nut Crunch",
     category: "Best Seller",
     description: "Chocolate hazelnut creamy dengan remahan kacang.",
@@ -331,6 +360,7 @@ export const RIPI_POSTER_CATALOG: MenuProduct[] = [
   },
   {
     id: "crispy-matcha-choco-melt",
+    type: "Makanan",
     name: "Matcha Choco Melt",
     category: "Signature",
     description: "Krim matcha dengan potongan cokelat matcha.",
@@ -342,6 +372,7 @@ export const RIPI_POSTER_CATALOG: MenuProduct[] = [
   },
   {
     id: "crispy-tiramisu-oreo-bliss",
+    type: "Makanan",
     name: "Tiramisu Oreo Bliss",
     category: "Best Seller",
     description: "Krim tiramisu dengan potongan Oreo.",
@@ -353,6 +384,7 @@ export const RIPI_POSTER_CATALOG: MenuProduct[] = [
   },
   {
     id: "crispy-banana-choco-caramel",
+    type: "Makanan",
     name: "Banana Choco Caramel",
     category: "Best Seller",
     description: "Pisang dan cokelat lumer dengan saus karamel.",
@@ -364,6 +396,7 @@ export const RIPI_POSTER_CATALOG: MenuProduct[] = [
   },
   {
     id: "crispy-lotus-biscoff-melt",
+    type: "Makanan",
     name: "Lotus Biscoff Melt",
     category: "Signature",
     description: "Selai Biscoff lumer dengan remahan Lotus.",
@@ -375,6 +408,7 @@ export const RIPI_POSTER_CATALOG: MenuProduct[] = [
   },
   {
     id: "crispy-sausage-egg-mayo",
+    type: "Makanan",
     name: "Sausage Egg Mayo",
     category: "Best Seller",
     description: "Egg mayo creamy dengan potongan sosis.",
@@ -386,6 +420,7 @@ export const RIPI_POSTER_CATALOG: MenuProduct[] = [
   },
   {
     id: "crispy-cheesy-beef-lava",
+    type: "Makanan",
     name: "Cheesy Beef Lava",
     category: "Signature",
     description: "Keju lumer berpadu beef sauce gurih.",
@@ -397,6 +432,7 @@ export const RIPI_POSTER_CATALOG: MenuProduct[] = [
   },
   {
     id: "crispy-spicy-egg-ragout",
+    type: "Makanan",
     name: "Spicy Egg Ragout",
     category: "Best Seller",
     description: "Ragout creamy dengan tambahan telur.",
@@ -408,6 +444,7 @@ export const RIPI_POSTER_CATALOG: MenuProduct[] = [
   },
   {
     id: "crispy-beef-egg-deluxe",
+    type: "Makanan",
     name: "Beef Egg Deluxe",
     category: "Signature",
     description: "Beef slice, telur rebus, dan mayonnaise creamy.",
@@ -421,6 +458,7 @@ export const RIPI_POSTER_CATALOG: MenuProduct[] = [
   // Gabin
   {
     id: "gabin-classic-oreo",
+    type: "Makanan",
     name: "Gabin Classic Oreo",
     category: "Best Seller",
     description: "Krim vanila lembut dengan remahan biskuit Oreo.",
@@ -432,6 +470,7 @@ export const RIPI_POSTER_CATALOG: MenuProduct[] = [
   },
   {
     id: "gabin-choco-oreo",
+    type: "Makanan",
     name: "Gabin Choco Oreo",
     category: "Best Seller",
     description: "Krim cokelat pekat dengan taburan Oreo.",
@@ -443,6 +482,7 @@ export const RIPI_POSTER_CATALOG: MenuProduct[] = [
   },
   {
     id: "gabin-tiramisu-bliss",
+    type: "Makanan",
     name: "Gabin Tiramisu Bliss",
     category: "Signature",
     description: "Krim tiramisu lembut aroma kopi & cokelat.",
@@ -454,6 +494,7 @@ export const RIPI_POSTER_CATALOG: MenuProduct[] = [
   },
   {
     id: "gabin-vanilla-cheese",
+    type: "Makanan",
     name: "Gabin Vanilla Cheese Cream",
     category: "Signature",
     description: "Perpaduan krim vanila dan keju gurih-manis.",
@@ -465,6 +506,7 @@ export const RIPI_POSTER_CATALOG: MenuProduct[] = [
   },
   {
     id: "gabin-matcha-crumble",
+    type: "Makanan",
     name: "Gabin Matcha with Crumble",
     category: "Signature",
     description: "Krim matcha autentik dengan crumble renyah.",
@@ -476,6 +518,7 @@ export const RIPI_POSTER_CATALOG: MenuProduct[] = [
   },
   {
     id: "gabin-matcha-topping",
+    type: "Makanan",
     name: "Gabin Matcha Cream with Topping",
     category: "Signature",
     description: "Krim matcha premium dengan topping spesial.",
@@ -487,6 +530,7 @@ export const RIPI_POSTER_CATALOG: MenuProduct[] = [
   },
   {
     id: "gabin-strawberry-bliss",
+    type: "Makanan",
     name: "Gabin Strawberry Bliss",
     category: "Best Seller",
     description: "Krim lembut rasa stroberi manis-asam.",
@@ -498,6 +542,7 @@ export const RIPI_POSTER_CATALOG: MenuProduct[] = [
   },
   {
     id: "gabin-mango-delight",
+    type: "Makanan",
     name: "Gabin Mango Delight",
     category: "Best Seller",
     description: "Isian krim mangga tropis harum & lembut.",
@@ -509,6 +554,7 @@ export const RIPI_POSTER_CATALOG: MenuProduct[] = [
   },
   {
     id: "gabin-sweet-tape",
+    type: "Makanan",
     name: "Gabin Sweet Tape",
     category: "Best Seller",
     description: "Gabin klasik dengan isian tape singkong.",
@@ -520,6 +566,7 @@ export const RIPI_POSTER_CATALOG: MenuProduct[] = [
   },
   {
     id: "gabin-purple-sweet",
+    type: "Makanan",
     name: "Gabin Purple Sweet",
     category: "Best Seller",
     description: "Original Rp 4.000 • Chocolate Rp 5.000 • Cheese Rp 6.500 • Chococheese Rp 8.000.",
@@ -531,6 +578,7 @@ export const RIPI_POSTER_CATALOG: MenuProduct[] = [
   },
   {
     id: "gabin-chicken-ragout",
+    type: "Makanan",
     name: "Gabin Chicken Ragout",
     category: "Best Seller",
     description: "Isian ragout ayam creamy dan sayuran gurih.",
@@ -542,6 +590,7 @@ export const RIPI_POSTER_CATALOG: MenuProduct[] = [
   },
   {
     id: "gabin-beefy-delight",
+    type: "Makanan",
     name: "Gabin Beefy Delight",
     category: "Signature",
     description: "Olahan daging sapi gurih padat isian.",
@@ -555,6 +604,7 @@ export const RIPI_POSTER_CATALOG: MenuProduct[] = [
   // Cilok
   {
     id: "cilok-mini-paket",
+    type: "Makanan",
     name: "Paket Hemat Cilok Mini",
     category: "Bundle",
     description: "12 butir Rp 5.000 • 15 butir Rp 7.000 • 20 butir Rp 9.000 (saus merah).",
@@ -570,6 +620,7 @@ export const RIPI_POSTER_CATALOG: MenuProduct[] = [
   },
   {
     id: "cilok-besar-paket",
+    type: "Makanan",
     name: "Paket Cilok Besar",
     category: "Bundle",
     description: "10 butir Rp 9.000 • 14 butir Rp 13.000 • 16 butir Rp 15.000 (saus merah).",

@@ -1,45 +1,31 @@
+import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { supabase } from "../../../lib/supabase";
+import { fail, isAdmin, noDatabase, unauthorized } from "../../../lib/admin-auth";
+
+// Tipe ditentukan dari isi file, bukan dari nama atau header yang bisa dipalsukan.
+function detect(b: Buffer): [string, string] | null {
+  if (b.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]))) return ["jpg", "image/jpeg"];
+  if (b.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47]))) return ["png", "image/png"];
+  if (b.toString("ascii", 0, 4) === "RIFF" && b.toString("ascii", 8, 12) === "WEBP") return ["webp", "image/webp"];
+  return null;
+}
 
 export async function POST(req: Request) {
-  try {
-    const formData = await req.formData();
-    const file = formData.get("file") as File | null;
-    const folder = String(formData.get("folder") || "menu").replace(/[^a-zA-Z0-9_-]/g, "");
-
-    if (!file) {
-      return NextResponse.json({ ok: false, error: "File tidak ditemukan" }, { status: 400 });
-    }
-
-    const ext = (file.name.split(".").pop() || "jpg").toLowerCase().replace(/[^a-z0-9]/g, "");
-    const path = `${folder}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext || "jpg"}`;
-    const arrayBuffer = await file.arrayBuffer();
-
-    if (supabase) {
-      const bucket = "ripi-assets";
-      const { error } = await supabase.storage.from(bucket).upload(path, arrayBuffer, {
-        contentType: file.type || "image/jpeg",
-        upsert: true,
-      });
-
-      if (!error) {
-        const { data } = supabase.storage.from(bucket).getPublicUrl(path);
-        return NextResponse.json({ ok: true, source: "supabase-storage", url: data.publicUrl });
-      }
-    }
-
-    // Fallback data URL jika bucket belum dibuat di Supabase
-    const base64 = Buffer.from(arrayBuffer).toString("base64");
-    const mime = file.type || "image/jpeg";
-    return NextResponse.json({
-      ok: true,
-      source: "inline",
-      url: `data:${mime};base64,${base64}`,
-    });
-  } catch (err) {
-    return NextResponse.json(
-      { ok: false, error: err instanceof Error ? err.message : "Upload gagal" },
-      { status: 500 }
-    );
-  }
+  if (!isAdmin(req)) return unauthorized();
+  if (!supabase) return noDatabase();
+  const form = await req.formData().catch(() => null);
+  const file = form?.get("file");
+  if (!(file instanceof File)) return fail("File tidak ditemukan.");
+  if (file.size > 2 * 1024 * 1024) return fail("Ukuran foto maksimal 2 MB.");
+  const bytes = Buffer.from(await file.arrayBuffer());
+  const kind = detect(bytes);
+  if (!kind) return fail("Gunakan foto JPG, PNG, atau WEBP.");
+  const folder = form?.get("folder") === "logo" ? "logo" : "menu";
+  const path = `${folder}/${randomUUID()}.${kind[0]}`;
+  const name = process.env.SUPABASE_BUCKET || "ripi-assets";
+  const bucket = supabase.storage.from(name);
+  const { error } = await bucket.upload(path, bytes, { contentType: kind[1] });
+  if (error) return fail(`Upload ke bucket "${name}" gagal: ${error.message}`, 500);
+  return NextResponse.json({ ok: true, url: bucket.getPublicUrl(path).data.publicUrl });
 }

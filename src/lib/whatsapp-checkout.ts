@@ -187,7 +187,7 @@ export function getKitchenStatusWib(
     localTimeLabel,
     note: isOpen
       ? `Dapur buka (${hoursLabel})`
-      : `Di luar jam buka (${hoursLabel}) - otomatis Pre-Order`,
+      : `Di luar jam buka (${hoursLabel}) - pesanan dicatat sebagai Pre-Order`,
   };
 }
 
@@ -204,6 +204,9 @@ export function buildRipiWhatsAppCheckout(payload: CheckoutPayload): {
   url: string;
   message: string;
   effectiveMode: FulfillmentMode;
+  isPreOrder: boolean;
+  packagingFeeIdr: number;
+  deliveryFeeIdr: number;
   subtotalIdr: number;
   totalIdr: number;
 } {
@@ -221,10 +224,9 @@ export function buildRipiWhatsAppCheckout(payload: CheckoutPayload): {
     openHour,
     closeHour
   );
-  const effectiveMode: FulfillmentMode =
-    !kitchen.isOpen && payload.fulfillmentMode !== "Pre-Order"
-      ? "Pre-Order"
-      : payload.fulfillmentMode;
+  // Di luar jam buka pesanan menjadi pre-order, tetapi pilihan Pickup/Delivery tetap dipertahankan.
+  const effectiveMode = payload.fulfillmentMode;
+  const isPreOrder = !kitchen.isOpen || effectiveMode === "Pre-Order";
 
   const safeItems = payload.items.map((item) => {
     const qty = Math.min(
@@ -271,9 +273,9 @@ export function buildRipiWhatsAppCheckout(payload: CheckoutPayload): {
     `Kode Order: *${sanitizeText(payload.orderCode, 24)}*`,
     `Nama: ${customerName}`,
     customerPhone ? `No. HP: ${customerPhone}` : null,
-    `Mode: *${effectiveMode}*`,
+    `Mode: *${effectiveMode}${isPreOrder && effectiveMode !== "Pre-Order" ? " (Pre-Order)" : ""}*`,
     effectiveMode === "Delivery" && address ? `Alamat: ${address}` : null,
-    `Waktu kirim (WIB): ${kitchen.localTimeLabel} (${kitchen.note})`,
+    `Waktu pesan (WIB): ${kitchen.localTimeLabel} (${kitchen.note})`,
     "",
     "Rincian Menu:",
     itemLines || "- (Keranjang kosong)",
@@ -288,5 +290,5 @@ export function buildRipiWhatsAppCheckout(payload: CheckoutPayload): {
   const message = lines.join("\n");
   const url = `https://wa.me/${waMe}?text=${encodeURIComponent(message)}`;
 
-  return { url, message, effectiveMode, subtotalIdr, totalIdr };
+  return { url, message, effectiveMode, isPreOrder, packagingFeeIdr, deliveryFeeIdr, subtotalIdr, totalIdr };
 }
