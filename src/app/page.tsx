@@ -37,6 +37,9 @@ export default function StorefrontPage() {
   const [addedId, setAddedId] = useState("");
   const optionRef = useRef<HTMLDialogElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const cartRef = useRef<HTMLDialogElement>(null);
+  const [cartOpen, setCartOpen] = useState(false);
+  const [loadError, setLoadError] = useState("");
   const [installEvent, setInstallEvent] = useState<
     (Event & { prompt: () => Promise<unknown> }) | null
   >(null);
@@ -57,6 +60,10 @@ export default function StorefrontPage() {
   useEffect(() => {
     if (optionItem) optionRef.current?.showModal();
   }, [optionItem]);
+
+  useEffect(() => {
+    if (cartOpen) cartRef.current?.showModal();
+  }, [cartOpen]);
 
   useEffect(() => {
     if (!addedId) return;
@@ -119,7 +126,7 @@ export default function StorefrontPage() {
           })
         );
       } catch {
-        setFormError("Menu gagal dimuat. Periksa koneksi lalu muat ulang halaman.");
+        setLoadError("Menu gagal dimuat. Periksa koneksi lalu muat ulang halaman.");
       }
       setLoading(false);
     })();
@@ -164,6 +171,16 @@ export default function StorefrontPage() {
     () => filteredMenu.filter((i) => i.type === "Makanan"),
     [filteredMenu]
   );
+
+  const bestSellers = useMemo(() => {
+    const isPoster = (p: MenuProduct) => p.imageUrl.startsWith("data:");
+    return menu
+      .filter((p) => p.available && p.category === "Best Seller")
+      .sort((a, b) => Number(isPoster(a)) - Number(isPoster(b)))
+      .slice(0, 8);
+  }, [menu]);
+  const showBestSellers =
+    menuType === "Semua" && category === "Semua" && !query.trim() && bestSellers.length > 0;
 
   function toggleAddon(addonName: string) {
     setOptionAddons((current) =>
@@ -372,8 +389,9 @@ export default function StorefrontPage() {
               Instal<span className="hidden sm:inline"> Aplikasi</span>
             </button>
           )}
-          <a
-            href="#checkout"
+          <button
+            type="button"
+            onClick={() => setCartOpen(true)}
             aria-label="Keranjang belanja"
             className="relative shrink-0 w-11 h-11 rounded-full bg-[#8B1E24] text-white flex items-center justify-center shadow-sm"
           >
@@ -396,7 +414,7 @@ export default function StorefrontPage() {
                 {totalQty}
               </span>
             )}
-          </a>
+          </button>
           </div>
         </div>
       </header>
@@ -408,38 +426,63 @@ export default function StorefrontPage() {
           </div>
         )}
 
-        <section className="rounded-3xl bg-[#8B1E24] text-white p-6 md:p-8 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-          <div className="space-y-1.5 max-w-xl">
-            <span className="inline-block text-xs uppercase tracking-wider px-3 py-1 rounded-full bg-white/15">
-              {settings.hoursLabel}
-            </span>
-            <h2 className="text-2xl md:text-3xl font-bold leading-tight">
-              Segarnya Es Teler Creamy, Langsung Checkout WA
-            </h2>
-            <p className="text-sm text-white/90">
-              Pilih ukuran cup, tambah topping favorit, lalu kirim pesanan otomatis ke dapur.
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {(["Pickup", "Delivery", "Pre-Order"] as FulfillmentMode[]).map((m) => (
-              <button
-                key={m}
-                type="button"
-                onClick={() => {
-                  setMode(m);
-                  setFormError("");
-                }}
-                className={`px-4 py-2 rounded-full text-sm font-semibold border transition ${
-                  mode === m
-                    ? "bg-white text-[#8B1E24] border-white"
-                    : "bg-transparent text-white border-white/40"
-                }`}
-              >
-                {m}
-              </button>
-            ))}
-          </div>
+        <section className="rounded-2xl bg-[#8B1E24] text-white px-4 py-3 sm:px-6 sm:py-5">
+          <h2 className="text-lg sm:text-2xl font-bold leading-snug">
+            Segarnya Es Teler Creamy
+          </h2>
+          <p className="text-xs sm:text-sm text-white/90 mt-0.5">
+            Pilih menu, lalu pesan lewat WhatsApp. {settings.hoursLabel}.
+          </p>
         </section>
+
+        {loadError && (
+          <p role="alert" className="text-sm text-[#8B1E24] font-semibold">{loadError}</p>
+        )}
+
+        {showBestSellers && (
+          <section aria-labelledby="best-title" className="space-y-3">
+            <h2 id="best-title" className="text-xl font-bold">Best Seller</h2>
+            <div className="-mx-4 px-4 flex gap-3 overflow-x-auto snap-x scroll-px-4 pb-2">
+              {bestSellers.map((item) => (
+                <article
+                  key={item.id}
+                  className="snap-start shrink-0 w-56 sm:w-64 flex flex-col rounded-2xl overflow-hidden bg-white border border-[#E4DCD0] shadow-sm"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setZoomItem(item)}
+                    aria-label={`Lihat gambar penuh ${item.name}`}
+                    className="block shrink-0 w-full aspect-[8/5] overflow-hidden bg-[#F2ECE3] cursor-zoom-in"
+                  >
+                    <img
+                      src={item.imageUrl}
+                      alt={item.name}
+                      loading="lazy"
+                      decoding="async"
+                      className="w-full h-full object-cover"
+                    />
+                  </button>
+                  <div className="flex-1 flex flex-col justify-between gap-2 p-3">
+                    <h3 className="text-sm font-bold leading-snug line-clamp-2">{item.name}</h3>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-bold">
+                        {formatIdr(getUnitPrice(item, item.variants[0] || "Standard", []))}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => chooseItem(item)}
+                        aria-label={`Pesan ${item.name}`}
+                        className="min-h-[40px] px-3 rounded-full bg-[#8B1E24] text-white text-sm font-semibold"
+                      >
+                        {addedId === item.id ? "✓ Masuk" : "+ Tambah"}
+                      </button>
+                    </div>
+                  </div>
+                </article>
+              ))}
+            </div>
+          </section>
+        )}
 
         <div ref={listRef} className="!mt-0 scroll-mt-[69px]" />
 
@@ -539,30 +582,78 @@ export default function StorefrontPage() {
             )}
           </section>
         )}
+      </main>
 
-        <section
-          id="checkout"
-          className="scroll-mt-[190px] bg-white border border-[#E4DCD0] rounded-2xl p-5 space-y-4 shadow-sm"
+      {totalQty > 0 && (
+        <button
+          type="button"
+          onClick={() => setCartOpen(true)}
+          className="md:hidden sticky bottom-3 z-20 mx-4 flex justify-between rounded-full bg-[#2A1C1D] text-white px-5 py-3 text-sm font-semibold shadow-lg"
         >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="font-bold text-lg">
-              Ringkasan Checkout ({checkout.effectiveMode}{kitchen && !kitchen.isOpen && mode !== "Pre-Order" ? " • Pre-Order" : ""})
-            </h2>
-            <div className="flex items-center gap-3 text-xs text-[#584140]">
-              <span>
-                Kemasan {formatIdr(settings.packagingFeeIdr)} • Ongkir{" "}
-                {mode === "Delivery" ? formatIdr(settings.deliveryFeeIdr) : "Rp 0"}
-              </span>
+          <span>{totalQty} item di keranjang</span>
+          <span>Lihat • {formatIdr(checkout.totalIdr)}</span>
+        </button>
+      )}
+
+      <dialog
+        ref={cartRef}
+        onClose={() => setCartOpen(false)}
+        onClick={(e) => e.target === e.currentTarget && cartRef.current?.close()}
+        aria-labelledby="cart-title"
+        className="cart-dialog ml-auto mr-0 my-0 p-0 w-full max-w-full sm:max-w-md h-[100dvh] max-h-[100dvh] bg-white text-[#2A1C1D] backdrop:bg-black/60"
+      >
+        <div className="flex flex-col h-full">
+          <div className="flex items-center justify-between gap-2 p-4 border-b border-[#E4DCD0]">
+            <h2 id="cart-title" className="font-bold text-lg">Keranjang ({totalQty})</h2>
+            <div className="flex items-center gap-3">
               {cart.length > 0 && (
                 <button
                   type="button"
                   onClick={() => setCart([])}
-                  className="underline text-[#8B1E24] font-semibold"
+                  className="underline text-xs text-[#8B1E24] font-semibold"
                 >
                   Kosongkan
                 </button>
               )}
+              <button
+                type="button"
+                aria-label="Tutup keranjang"
+                onClick={() => cartRef.current?.close()}
+                className="w-10 h-10 rounded-full border border-[#E4DCD0] text-xl leading-none"
+              >
+                ×
+              </button>
             </div>
+          </div>
+
+          <div className="flex-1 overflow-y-auto p-4 space-y-4">
+          <div className="space-y-2">
+            <p className="text-xs font-semibold">Cara terima pesanan</p>
+            <div className="grid grid-cols-3 gap-2">
+              {(["Pickup", "Delivery", "Pre-Order"] as FulfillmentMode[]).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  aria-pressed={mode === m}
+                  onClick={() => {
+                    setMode(m);
+                    setFormError("");
+                  }}
+                  className={`py-2.5 rounded-full text-sm font-semibold border transition ${
+                    mode === m
+                      ? "bg-[#8B1E24] text-white border-[#8B1E24]"
+                      : "bg-white border-[#E4DCD0]"
+                  }`}
+                >
+                  {m}
+                </button>
+              ))}
+            </div>
+            <p className="text-xs text-[#584140]">
+              Kemasan {formatIdr(settings.packagingFeeIdr)} • Ongkir{" "}
+              {mode === "Delivery" ? formatIdr(settings.deliveryFeeIdr) : "Rp 0"}
+              {kitchen && !kitchen.isOpen ? " • Dapur tutup, pesanan dicatat sebagai Pre-Order" : ""}
+            </p>
           </div>
 
           {cart.length === 0 ? (
@@ -684,18 +775,9 @@ export default function StorefrontPage() {
               <a href={sentUrl} className="underline font-semibold text-[#8B1E24]">Buka di sini</a>
             </p>
           )}
-        </section>
-      </main>
-
-      {totalQty > 0 && (
-        <a
-          href="#checkout"
-          className="md:hidden sticky bottom-3 z-20 mx-4 flex justify-between rounded-full bg-[#2A1C1D] text-white px-5 py-3 text-sm font-semibold shadow-lg"
-        >
-          <span>{totalQty} item di keranjang</span>
-          <span>{formatIdr(checkout.totalIdr)}</span>
-        </a>
-      )}
+          </div>
+        </div>
+      </dialog>
 
       <dialog
         ref={optionRef}
