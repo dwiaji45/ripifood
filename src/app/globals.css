@@ -10,7 +10,8 @@ body {
 
 /* Pop-up gambar */
 html:has(.zoom-dialog[open]),
-html:has(.option-dialog[open]) {
+html:has(.option-dialog[open]),
+html:has(.cart-dialog[open]) {
   overflow: hidden;
 }
 
@@ -18,11 +19,20 @@ html:has(.option-dialog[open]) {
   .zoom-dialog[open] {
     animation: zoom-in 0.2s ease-out;
   }
+  .cart-dialog[open] {
+    animation: slide-in 0.25s ease-out;
+  }
 }
 
 @keyframes zoom-in {
   from {
     opacity: 0;
     transform: scale(0.95);
+  }
+}
+
+@keyframes slide-in {
+  from {
+    transform: translateX(100%);
   }
 }
