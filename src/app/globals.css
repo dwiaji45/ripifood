@@ -9,7 +9,8 @@ body {
 }
 
 /* Pop-up gambar */
-html:has(.zoom-dialog[open]) {
+html:has(.zoom-dialog[open]),
+html:has(.option-dialog[open]) {
   overflow: hidden;
 }
 

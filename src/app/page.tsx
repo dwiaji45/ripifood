@@ -31,8 +31,15 @@ export default function StorefrontPage() {
   const [notes, setNotes] = useState("");
   const [formError, setFormError] = useState("");
 
-  const [selectedVariant, setSelectedVariant] = useState<Record<string, string>>({});
-  const [selectedAddons, setSelectedAddons] = useState<Record<string, string[]>>({});
+  const [optionItem, setOptionItem] = useState<MenuProduct | null>(null);
+  const [optionVariant, setOptionVariant] = useState("");
+  const [optionAddons, setOptionAddons] = useState<string[]>([]);
+  const [addedId, setAddedId] = useState("");
+  const optionRef = useRef<HTMLDialogElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const [installEvent, setInstallEvent] = useState<
+    (Event & { prompt: () => Promise<unknown> }) | null
+  >(null);
   const [cart, setCart] = useState<CheckoutItem[]>([]);
 
   const [loading, setLoading] = useState(true);
@@ -46,6 +53,45 @@ export default function StorefrontPage() {
   useEffect(() => {
     if (zoomItem) zoomRef.current?.showModal();
   }, [zoomItem]);
+
+  useEffect(() => {
+    if (optionItem) optionRef.current?.showModal();
+  }, [optionItem]);
+
+  useEffect(() => {
+    if (!addedId) return;
+    const timer = setTimeout(() => setAddedId(""), 1500);
+    return () => clearTimeout(timer);
+  }, [addedId]);
+
+  // Tombol "Instal Aplikasi": muncul hanya jika browser mendukung pemasangan.
+  useEffect(() => {
+    const ready = (e: Event) => {
+      e.preventDefault();
+      setInstallEvent(e as Event & { prompt: () => Promise<unknown> });
+    };
+    const done = () => setInstallEvent(null);
+    window.addEventListener("beforeinstallprompt", ready);
+    window.addEventListener("appinstalled", done);
+    return () => {
+      window.removeEventListener("beforeinstallprompt", ready);
+      window.removeEventListener("appinstalled", done);
+    };
+  }, []);
+
+  async function installApp() {
+    if (!installEvent) return;
+    await installEvent.prompt();
+    setInstallEvent(null); // satu event hanya bisa dipakai sekali
+  }
+
+  // Saat filter diganti di tengah daftar, kembali ke awal daftar.
+  function showListTop() {
+    requestAnimationFrame(() => {
+      const el = listRef.current;
+      if (el && el.getBoundingClientRect().top < 0) el.scrollIntoView();
+    });
+  }
 
   useEffect(() => {
     setNow(new Date());
@@ -119,24 +165,18 @@ export default function StorefrontPage() {
     [filteredMenu]
   );
 
-  function toggleAddon(productId: string, addonName: string) {
-    setSelectedAddons((prev) => {
-      const current = prev[productId] || [];
-      const exists = current.includes(addonName);
-      return {
-        ...prev,
-        [productId]: exists
-          ? current.filter((a) => a !== addonName)
-          : [...current, addonName],
-      };
-    });
+  function toggleAddon(addonName: string) {
+    setOptionAddons((current) =>
+      current.includes(addonName)
+        ? current.filter((a) => a !== addonName)
+        : [...current, addonName]
+    );
   }
 
-  function addItem(item: MenuProduct) {
+  function addItem(item: MenuProduct, variant: string, chosenAddons: string[]) {
     setFormError("");
     setSentUrl("");
-    const variant = selectedVariant[item.id] || item.variants[0] || "Standard";
-    const chosenAddons = selectedAddons[item.id] || [];
+    setAddedId(item.id);
     const unitPriceIdr = getUnitPrice(item, variant, chosenAddons);
 
     const addonKey = [...chosenAddons].sort().join(",");
@@ -164,6 +204,16 @@ export default function StorefrontPage() {
         },
       ];
     });
+  }
+
+  // Menu tanpa pilihan langsung masuk keranjang; selain itu buka panel pilihan.
+  function chooseItem(item: MenuProduct) {
+    if (item.variants.length <= 1 && item.addons.length === 0) {
+      return addItem(item, item.variants[0] || "Standard", []);
+    }
+    setOptionVariant(item.variants[0] || "Standard");
+    setOptionAddons([]);
+    setOptionItem(item);
   }
 
   function updateQty(index: number, delta: number) {
@@ -231,120 +281,59 @@ export default function StorefrontPage() {
 
   function renderMenuGrid(items: MenuProduct[]) {
     return (
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-5">
         {items.map((item) => {
-          const activeVariant =
-            selectedVariant[item.id] || item.variants[0] || "Standard";
-          const activeAddons = selectedAddons[item.id] || [];
-          const displayPrice = getUnitPrice(item, activeVariant, activeAddons);
+          const basePrice = getUnitPrice(item, item.variants[0] || "Standard", []);
 
           return (
             <article
               key={item.id}
-              className="bg-white border border-[#E4DCD0] rounded-2xl overflow-hidden flex flex-col justify-between shadow-sm"
+              className="bg-white border border-[#E4DCD0] rounded-2xl overflow-hidden flex gap-3 p-3 sm:flex-col sm:gap-0 sm:p-0 shadow-sm"
             >
-              <div>
-                <button
-                  type="button"
-                  onClick={() => setZoomItem(item)}
-                  aria-label={`Lihat gambar penuh ${item.name}`}
-                  className="group relative block w-full aspect-[8/5] overflow-hidden bg-[#F2ECE3] cursor-zoom-in"
+              <button
+                type="button"
+                onClick={() => setZoomItem(item)}
+                aria-label={`Lihat gambar penuh ${item.name}`}
+                className="group relative block shrink-0 self-start w-28 aspect-[8/5] overflow-hidden rounded-xl sm:w-full sm:rounded-none bg-[#F2ECE3] cursor-zoom-in"
+              >
+                <img
+                  src={item.imageUrl}
+                  alt={item.name}
+                  loading="lazy"
+                  decoding="async"
+                  className="w-full h-full object-cover motion-safe:transition-transform motion-safe:duration-300 group-hover:scale-105"
+                />
+                <span
+                  aria-hidden="true"
+                  className="absolute bottom-1 right-1 w-6 h-6 sm:bottom-2 sm:right-2 sm:w-8 sm:h-8 rounded-full bg-black/55 text-white flex items-center justify-center"
                 >
-                  <img
-                    src={item.imageUrl}
-                    alt={item.name}
-                    loading="lazy"
-                    decoding="async"
-                    className="w-full h-full object-cover motion-safe:transition-transform motion-safe:duration-300 group-hover:scale-105"
-                  />
-                  <span
-                    aria-hidden="true"
-                    className="absolute bottom-2 right-2 w-8 h-8 rounded-full bg-black/55 text-white flex items-center justify-center"
-                  >
-                    <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
-                    </svg>
+                  <svg className="w-3 h-3 sm:w-4 sm:h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
+                  </svg>
+                </span>
+              </button>
+
+              <div className="flex-1 min-w-0 flex flex-col gap-2 sm:p-4">
+                <div className="flex-1">
+                  <span className="hidden sm:block text-xs text-[#8B1E24] font-semibold mb-1">
+                    {item.type} • {item.category}
                   </span>
-                </button>
-                <div className="p-4 space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs text-[#8B1E24] font-semibold">
-                      {item.type} • {item.category}
-                    </span>
-                    <span className="text-sm font-bold text-[#2A1C1D]">
-                      {formatIdr(displayPrice)}
-                    </span>
-                  </div>
-                  <div>
-                    <h3 className="text-base font-bold">{item.name}</h3>
-                    <p className="text-xs text-[#584140] mt-1 leading-relaxed">
-                      {item.description}
-                    </p>
-                  </div>
-
-                  {item.variants.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5">
-                      {item.variants.map((v) => {
-                        const extra = getVariantExtra(item, v);
-                        const cleanLabel = cleanVariant(v);
-                        return (
-                          <button
-                            key={v}
-                            type="button"
-                            aria-pressed={activeVariant === v}
-                            onClick={() =>
-                              setSelectedVariant((prev) => ({
-                                ...prev,
-                                [item.id]: v,
-                              }))
-                            }
-                            className={`text-xs px-3 py-2 rounded-full border transition ${
-                              activeVariant === v
-                                ? "bg-[#2A1C1D] text-white border-[#2A1C1D]"
-                                : "bg-[#FAF7F2] text-[#2A1C1D] border-[#E4DCD0]"
-                            }`}
-                          >
-                            {cleanLabel}
-                            {extra > 0 ? ` (+${formatIdr(extra)})` : ""}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-
-                  {item.addons.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5">
-                      {item.addons.map((addon) => {
-                        const checked = activeAddons.includes(addon.name);
-                        return (
-                          <button
-                            key={addon.name}
-                            type="button"
-                            aria-pressed={checked}
-                            onClick={() => toggleAddon(item.id, addon.name)}
-                            className={`text-xs px-3 py-2 rounded-full border transition ${
-                              checked
-                                ? "bg-[#8B1E24]/10 text-[#8B1E24] border-[#8B1E24] font-semibold"
-                                : "bg-white text-[#584140] border-[#E4DCD0]"
-                            }`}
-                          >
-                            + {addon.name} ({formatIdr(addon.priceIdr)})
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
+                  <h3 className="text-sm sm:text-base font-bold leading-snug">{item.name}</h3>
+                  <p className="text-xs text-[#584140] mt-1 leading-relaxed line-clamp-2">
+                    {item.description}
+                  </p>
                 </div>
-              </div>
-
-              <div className="px-4 pb-4">
-                <button
-                  type="button"
-                  onClick={() => addItem(item)}
-                  className="w-full py-2.5 rounded-full bg-[#8B1E24] text-white text-sm font-semibold hover:bg-[#73181D] transition"
-                >
-                  Tambah ke Keranjang
-                </button>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-sm font-bold">{formatIdr(basePrice)}</span>
+                  <button
+                    type="button"
+                    onClick={() => chooseItem(item)}
+                    aria-label={`Tambah ${item.name} ke keranjang`}
+                    className="min-h-[40px] px-4 rounded-full bg-[#8B1E24] text-white text-sm font-semibold hover:bg-[#73181D] transition"
+                  >
+                    {addedId === item.id ? "✓ Masuk" : "+ Tambah"}
+                  </button>
+                </div>
               </div>
             </article>
           );
@@ -373,6 +362,16 @@ export default function StorefrontPage() {
             </div>
           </div>
 
+          <div className="flex items-center gap-2 shrink-0">
+          {installEvent && (
+            <button
+              type="button"
+              onClick={installApp}
+              className="min-h-[44px] px-4 rounded-full border border-[#8B1E24] text-[#8B1E24] text-xs font-semibold"
+            >
+              Instal<span className="hidden sm:inline"> Aplikasi</span>
+            </button>
+          )}
           <a
             href="#checkout"
             aria-label="Keranjang belanja"
@@ -398,6 +397,7 @@ export default function StorefrontPage() {
               </span>
             )}
           </a>
+          </div>
         </div>
       </header>
 
@@ -441,15 +441,20 @@ export default function StorefrontPage() {
           </div>
         </section>
 
-        <section className="space-y-3">
-          <div className="flex flex-col sm:flex-row gap-3 sm:items-center sm:justify-between">
-            <div className="flex flex-wrap gap-2">
+        <div ref={listRef} className="!mt-0 scroll-mt-[69px]" />
+
+        <section className="sticky top-[69px] z-10 -mx-4 px-4 py-2 space-y-2 bg-[#FAF7F2] border-b border-[#E4DCD0]">
+          <div className="flex flex-col-reverse lg:flex-row gap-2 lg:items-center lg:justify-between">
+            <div className="flex gap-2 overflow-x-auto [scrollbar-width:none]">
               {(["Semua", "Minuman", "Makanan"] as const).map((t) => (
                 <button
                   key={t}
                   type="button"
-                  onClick={() => setMenuType(t)}
-                  className={`px-4 py-2 rounded-full text-sm font-semibold border transition ${
+                  onClick={() => {
+                    setMenuType(t);
+                    showListTop();
+                  }}
+                  className={`shrink-0 px-4 py-2 rounded-full text-sm font-semibold border transition ${
                     menuType === t
                       ? "bg-[#2A1C1D] text-white border-[#2A1C1D]"
                       : "bg-white text-[#2A1C1D] border-[#E4DCD0]"
@@ -458,32 +463,40 @@ export default function StorefrontPage() {
                   {t}
                 </button>
               ))}
+              <span aria-hidden="true" className="shrink-0 w-px my-1 bg-[#E4DCD0]" />
+              {categories
+                .filter((c) => c !== "Semua")
+                .map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    aria-pressed={category === cat}
+                    onClick={() => {
+                      setCategory(category === cat ? "Semua" : cat);
+                      showListTop();
+                    }}
+                    className={`shrink-0 px-3.5 py-2 rounded-full text-xs border transition ${
+                      category === cat
+                        ? "bg-[#8B1E24] text-white border-[#8B1E24]"
+                        : "bg-white text-[#584140] border-[#E4DCD0]"
+                    }`}
+                  >
+                    {cat}
+                  </button>
+                ))}
             </div>
             <input
               type="search"
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                showListTop();
+              }}
               placeholder="Cari minuman / makanan..."
-              className="w-full sm:w-64 rounded-full bg-white border border-[#E4DCD0] px-4 py-2 text-base sm:text-sm"
+              className="w-full lg:w-64 rounded-full bg-white border border-[#E4DCD0] px-4 py-2 text-base sm:text-sm"
             />
           </div>
 
-          <div className="flex flex-wrap gap-2">
-            {categories.map((cat) => (
-              <button
-                key={cat}
-                type="button"
-                onClick={() => setCategory(cat)}
-                className={`px-3.5 py-1.5 rounded-full text-xs border transition ${
-                  category === cat
-                    ? "bg-[#8B1E24] text-white border-[#8B1E24]"
-                    : "bg-white text-[#584140] border-[#E4DCD0]"
-                }`}
-              >
-                {cat}
-              </button>
-            ))}
-          </div>
         </section>
 
         {loading ? (
@@ -529,7 +542,7 @@ export default function StorefrontPage() {
 
         <section
           id="checkout"
-          className="bg-white border border-[#E4DCD0] rounded-2xl p-5 space-y-4 shadow-sm"
+          className="scroll-mt-[190px] bg-white border border-[#E4DCD0] rounded-2xl p-5 space-y-4 shadow-sm"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-bold text-lg">
@@ -683,6 +696,98 @@ export default function StorefrontPage() {
           <span>{formatIdr(checkout.totalIdr)}</span>
         </a>
       )}
+
+      <dialog
+        ref={optionRef}
+        onClose={() => setOptionItem(null)}
+        onClick={(e) => e.target === e.currentTarget && optionRef.current?.close()}
+        aria-labelledby="option-title"
+        className="option-dialog m-auto mb-0 sm:mb-auto p-0 w-full max-w-full sm:max-w-md max-h-[85dvh] rounded-t-3xl sm:rounded-3xl bg-white text-[#2A1C1D] backdrop:bg-black/60"
+      >
+        {optionItem && (
+          <div className="flex flex-col max-h-[85dvh]">
+            <div className="flex items-start justify-between gap-3 p-4 border-b border-[#E4DCD0]">
+              <div>
+                <h2 id="option-title" className="font-bold">{optionItem.name}</h2>
+                <p className="text-xs text-[#584140] mt-1">{optionItem.description}</p>
+              </div>
+              <button
+                type="button"
+                aria-label="Tutup"
+                onClick={() => optionRef.current?.close()}
+                className="shrink-0 w-10 h-10 rounded-full border border-[#E4DCD0] text-xl leading-none"
+              >
+                ×
+              </button>
+            </div>
+            <div className="p-4 space-y-4 overflow-y-auto">
+              {optionItem.variants.length > 0 && (
+                <div className="space-y-2">
+                  <p className="text-xs font-semibold">Pilihan</p>
+                  <div className="flex flex-wrap gap-2">
+                    {optionItem.variants.map((v) => {
+                      const extra = getVariantExtra(optionItem, v);
+                      return (
+                        <button
+                          key={v}
+                          type="button"
+                          aria-pressed={optionVariant === v}
+                          onClick={() => setOptionVariant(v)}
+                          className={`text-xs px-3 py-2.5 rounded-full border transition ${
+                            optionVariant === v
+                              ? "bg-[#2A1C1D] text-white border-[#2A1C1D]"
+                              : "bg-[#FAF7F2] border-[#E4DCD0]"
+                          }`}
+                        >
+                          {cleanVariant(v)}
+                          {extra > 0 ? ` (+${formatIdr(extra)})` : ""}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+              {optionItem.addons.length > 0 && (
+                <div className="space-y-2">
+                  <p className="text-xs font-semibold">Topping (boleh lebih dari satu)</p>
+                  <div className="flex flex-wrap gap-2">
+                    {optionItem.addons.map((addon) => {
+                      const checked = optionAddons.includes(addon.name);
+                      return (
+                        <button
+                          key={addon.name}
+                          type="button"
+                          aria-pressed={checked}
+                          onClick={() => toggleAddon(addon.name)}
+                          className={`text-xs px-3 py-2.5 rounded-full border transition ${
+                            checked
+                              ? "bg-[#8B1E24]/10 text-[#8B1E24] border-[#8B1E24] font-semibold"
+                              : "text-[#584140] border-[#E4DCD0]"
+                          }`}
+                        >
+                          + {addon.name} ({formatIdr(addon.priceIdr)})
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+            <div className="p-4 border-t border-[#E4DCD0]">
+              <button
+                type="button"
+                onClick={() => {
+                  addItem(optionItem, optionVariant, optionAddons);
+                  optionRef.current?.close();
+                }}
+                className="w-full py-3 rounded-full bg-[#8B1E24] text-white text-sm font-semibold"
+              >
+                Tambah ke Keranjang • {formatIdr(getUnitPrice(optionItem, optionVariant, optionAddons))}
+              </button>
+            </div>
+          </div>
+        )}
+      </dialog>
 
       <dialog
         ref={zoomRef}

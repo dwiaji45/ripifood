@@ -15,11 +15,16 @@ export async function GET() {
     if (error) throw new Error(error.message);
     const settings = await loadSettings();
     if (!data.length) return NextResponse.json({ ...fallback, settings });
-    return NextResponse.json({
-      source: "supabase",
-      products: data.map(toProduct).filter((p) => p.available),
-      settings,
-    });
+    // Disimpan sebentar di CDN Vercel supaya menu cepat muncul. Perubahan di admin
+    // bisa terlambat tampil sekitar 1-2 menit; harga & stok tetap dicek ulang saat pesan.
+    return NextResponse.json(
+      {
+        source: "supabase",
+        products: data.map(toProduct).filter((p) => p.available),
+        settings,
+      },
+      { headers: { "Cache-Control": "public, max-age=0, s-maxage=30, stale-while-revalidate=60" } }
+    );
   } catch (e) {
     console.error("menu", e);
     return NextResponse.json(fallback);
