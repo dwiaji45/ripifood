@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   buildRipiWhatsAppCheckout,
   DEFAULT_SETTINGS,
@@ -40,6 +40,12 @@ export default function StorefrontPage() {
   const [sending, setSending] = useState(false);
   const [sentUrl, setSentUrl] = useState("");
   const [now, setNow] = useState<Date | null>(null);
+  const [zoomItem, setZoomItem] = useState<MenuProduct | null>(null);
+  const zoomRef = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    if (zoomItem) zoomRef.current?.showModal();
+  }, [zoomItem]);
 
   useEffect(() => {
     setNow(new Date());
@@ -238,12 +244,28 @@ export default function StorefrontPage() {
               className="bg-white border border-[#E4DCD0] rounded-2xl overflow-hidden flex flex-col justify-between shadow-sm"
             >
               <div>
-                <img
-                  src={item.imageUrl}
-                  alt={item.name}
-                  loading="lazy"
-                  className="w-full h-44 object-cover bg-[#F2ECE3]"
-                />
+                <button
+                  type="button"
+                  onClick={() => setZoomItem(item)}
+                  aria-label={`Lihat gambar penuh ${item.name}`}
+                  className="group relative block w-full aspect-[8/5] overflow-hidden bg-[#F2ECE3] cursor-zoom-in"
+                >
+                  <img
+                    src={item.imageUrl}
+                    alt={item.name}
+                    loading="lazy"
+                    decoding="async"
+                    className="w-full h-full object-cover motion-safe:transition-transform motion-safe:duration-300 group-hover:scale-105"
+                  />
+                  <span
+                    aria-hidden="true"
+                    className="absolute bottom-2 right-2 w-8 h-8 rounded-full bg-black/55 text-white flex items-center justify-center"
+                  >
+                    <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
+                    </svg>
+                  </span>
+                </button>
                 <div className="p-4 space-y-3">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs text-[#8B1E24] font-semibold">
@@ -661,6 +683,36 @@ export default function StorefrontPage() {
           <span>{formatIdr(checkout.totalIdr)}</span>
         </a>
       )}
+
+      <dialog
+        ref={zoomRef}
+        onClose={() => setZoomItem(null)}
+        onClick={() => zoomRef.current?.close()}
+        aria-label={zoomItem ? `Gambar ${zoomItem.name}` : undefined}
+        className="zoom-dialog m-auto p-0 w-[min(94vw,900px)] max-w-none max-h-[94dvh] bg-transparent backdrop:bg-black/85"
+      >
+        {zoomItem && (
+          <figure className="flex flex-col items-center gap-3">
+            <button
+              type="button"
+              autoFocus
+              aria-label="Tutup"
+              className="self-end w-11 h-11 rounded-full bg-white text-[#2A1C1D] text-2xl leading-none shadow-lg"
+            >
+              ×
+            </button>
+            <img
+              src={zoomItem.imageUrl}
+              alt={zoomItem.name}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full h-auto max-h-[75dvh] object-contain rounded-2xl"
+            />
+            <figcaption className="text-white text-sm font-semibold text-center">
+              {zoomItem.name}
+            </figcaption>
+          </figure>
+        )}
+      </dialog>
 
       <footer className="border-t border-[#E4DCD0] bg-white/80">
         <div className="max-w-6xl mx-auto px-4 py-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs text-[#584140]">
