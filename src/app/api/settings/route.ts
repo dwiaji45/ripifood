@@ -1,24 +1,22 @@
 import { NextResponse } from "next/server";
-import { supabase } from "../../../lib/supabase";
+import { getDb } from "../../../lib/db";
 import { fail, isAdmin, noDatabase, unauthorized } from "../../../lib/admin-auth";
 import { loadSettings } from "../../../lib/db-map";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request) {
-  if (!isAdmin(req)) return unauthorized();
-  if (!supabase) return noDatabase();
-  try {
-    return NextResponse.json({ ok: true, data: await loadSettings() });
-  } catch (e) {
-    return fail((e as Error).message, 500);
-  }
+  if (!(await isAdmin(req))) return unauthorized();
+  const db = await getDb();
+  if (!db) return noDatabase();
+  return NextResponse.json({ ok: true, data: await loadSettings(db) });
 }
 
 export async function PUT(req: Request) {
-  if (!isAdmin(req)) return unauthorized();
-  if (!supabase) return noDatabase();
-  const s = await req.json().catch(() => null);
+  if (!(await isAdmin(req))) return unauthorized();
+  const db = await getDb();
+  if (!db) return noDatabase();
+  const s: any = await req.json().catch(() => null);
   const money = [s?.packagingFeeIdr, s?.deliveryFeeIdr];
   if (
     !s?.brandName?.trim() || !s?.whatsappRaw?.trim() ||
@@ -28,7 +26,8 @@ export async function PUT(req: Request) {
   ) {
     return fail("Periksa kembali isian pengaturan (jam buka harus lebih kecil dari jam tutup).");
   }
-  const { error } = await supabase.from("settings").upsert({ id: 1, data: s });
-  if (error) return fail(error.message, 500);
+  await db
+    .prepare("INSERT INTO settings (id, data) VALUES (1, ?1) ON CONFLICT (id) DO UPDATE SET data = excluded.data")
+    .bind(JSON.stringify(s)).run();
   return NextResponse.json({ ok: true });
 }

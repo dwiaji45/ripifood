@@ -2,37 +2,47 @@
 @tailwind components;
 @tailwind utilities;
 
-html,
-body {
-  margin: 0;
-  padding: 0;
+@layer base {
+  h1, h2, h3 {
+    @apply font-display;
+  }
 }
 
-/* Pop-up gambar */
-html:has(.zoom-dialog[open]),
-html:has(.option-dialog[open]),
-html:has(.cart-dialog[open]) {
+@layer components {
+  .card {
+    @apply bg-white border border-line rounded-3xl p-4 sm:p-6;
+  }
+  .field {
+    @apply w-full rounded-xl border border-line bg-white px-4 py-2.5 text-base sm:text-sm;
+  }
+  .btn-primary {
+    @apply rounded-full bg-primary text-white font-semibold text-sm transition hover:bg-primary-dark disabled:opacity-40 disabled:cursor-not-allowed;
+  }
+  .chip {
+    @apply shrink-0 min-h-[40px] px-4 rounded-full border text-sm font-medium transition;
+  }
+  .chip-on {
+    @apply bg-primary text-white border-primary;
+  }
+  .chip-off {
+    @apply bg-white text-ink-soft border-line;
+  }
+}
+
+/* Pop-up: kunci gulir halaman di belakangnya */
+html:has(dialog[open]) {
   overflow: hidden;
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .zoom-dialog[open] {
-    animation: zoom-in 0.2s ease-out;
-  }
-  .cart-dialog[open] {
-    animation: slide-in 0.25s ease-out;
+  dialog[open] {
+    animation: pop-in 0.22s cubic-bezier(0.2, 0, 0, 1);
   }
 }
 
-@keyframes zoom-in {
+@keyframes pop-in {
   from {
     opacity: 0;
-    transform: scale(0.95);
-  }
-}
-
-@keyframes slide-in {
-  from {
-    transform: translateX(100%);
+    transform: translateY(12px);
   }
 }

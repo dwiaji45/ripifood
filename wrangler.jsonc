@@ -1,0 +1,15 @@
+{
+  "name": "ripifood",
+  "main": ".open-next/worker.js",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "assets": { "directory": ".open-next/assets", "binding": "ASSETS" },
+  "services": [{ "binding": "WORKER_SELF_REFERENCE", "service": "ripifood" }],
+  // WAJIB DIISI: nama dan ID database D1 kamu (Cloudflare > Storage & Databases > D1).
+  "d1_databases": [
+    { "binding": "DB", "database_name": "ripifood", "database_id": "GANTI-DENGAN-ID-D1-KAMU" }
+  ],
+  // Variabel yang diisi lewat dashboard tidak dihapus saat deploy.
+  "keep_vars": true,
+  "observability": { "enabled": true }
+}

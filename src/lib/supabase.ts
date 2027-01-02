@@ -1,8 +1,2 @@
-import { createClient } from "@supabase/supabase-js";
-
-// Khusus server. Tidak ada fallback ke anon key: dengan RLS aktif anon key tidak bisa apa-apa.
-const url = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || "";
-const key = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
-
-export const supabase =
-  url && key ? createClient(url, key, { auth: { persistSession: false } }) : null;
+// Tidak dipakai lagi (database sekarang Cloudflare D1). File ini boleh dihapus.
+export {};

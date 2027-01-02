@@ -3,18 +3,18 @@ import type { MetadataRoute } from "next";
 export default function manifest(): MetadataRoute.Manifest {
   return {
     id: "/",
-    name: "Es Teler Creamy Ripi",
-    short_name: "Ripi Food",
-    description: "Pesan es teler creamy & camilan via WhatsApp",
+    name: "RiPi Food",
+    short_name: "RiPi Food",
+    description: "Es Teler Creamy, aneka minuman & camilan. Pesan via WhatsApp.",
     lang: "id",
     start_url: "/",
     display: "standalone",
-    background_color: "#FAF7F2",
-    theme_color: "#8B1E24",
+    background_color: "#F7FAF8",
+    theme_color: "#005C55",
     icons: [
-      { src: "/app-icon/192", sizes: "192x192", type: "image/png" },
-      { src: "/app-icon/512", sizes: "512x512", type: "image/png" },
-      { src: "/app-icon/512", sizes: "512x512", type: "image/png", purpose: "maskable" },
+      { src: "/icon-192.png", sizes: "192x192", type: "image/png" },
+      { src: "/icon-512.png", sizes: "512x512", type: "image/png" },
+      { src: "/icon-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
     ],
   };
 }

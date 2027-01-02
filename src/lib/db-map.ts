@@ -1,6 +1,6 @@
 import type { MenuProduct, StoreSettings } from "./whatsapp-checkout";
 import { DEFAULT_SETTINGS } from "./whatsapp-checkout";
-import { supabase } from "./supabase";
+import type { D1 } from "./db";
 
 export function toProduct(r: Record<string, any>): MenuProduct {
   return {
@@ -12,32 +12,19 @@ export function toProduct(r: Record<string, any>): MenuProduct {
     priceIdr: r.price_idr,
     jumboPriceIdr: r.jumbo_price_idr ?? undefined,
     imageUrl: r.image_url,
-    variants: r.variants ?? [],
-    addons: r.addons ?? [],
-    available: r.available,
+    variants: JSON.parse(r.variants || "[]"),
+    addons: JSON.parse(r.addons || "[]"),
+    available: Boolean(r.available),
   };
 }
 
-export function fromProduct(p: MenuProduct) {
-  return {
-    id: p.id,
-    name: p.name,
-    type: p.type,
-    category: p.category,
-    description: p.description,
-    price_idr: p.priceIdr,
-    jumbo_price_idr: p.jumboPriceIdr ?? null,
-    image_url: p.imageUrl,
-    variants: p.variants,
-    addons: p.addons,
-    available: p.available,
-    updated_at: new Date().toISOString(),
-  };
-}
+export const toOrder = (r: Record<string, any>) => ({
+  ...r,
+  is_preorder: Boolean(r.is_preorder),
+  items: JSON.parse(r.items || "[]"),
+});
 
-export async function loadSettings(): Promise<StoreSettings> {
-  if (!supabase) return DEFAULT_SETTINGS;
-  const { data, error } = await supabase.from("settings").select("data").eq("id", 1).maybeSingle();
-  if (error) throw new Error(error.message);
-  return { ...DEFAULT_SETTINGS, ...(data?.data ?? {}) };
+export async function loadSettings(db: D1): Promise<StoreSettings> {
+  const row = await db.prepare("SELECT data FROM settings WHERE id = 1").first<{ data: string }>();
+  return { ...DEFAULT_SETTINGS, ...(row ? JSON.parse(row.data) : {}) };
 }
